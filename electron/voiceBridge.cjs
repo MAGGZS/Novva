@@ -161,7 +161,12 @@ async function transcribeWavBuffer(arrayBuffer, opts = {}) {
         }, 25000);
         pending.set(id, { resolve, timer });
         worker.stdin.write(
-          JSON.stringify({ id, wav: tmpPath, lang: opts.lang || 'pt' }) + '\n',
+          JSON.stringify({
+            id,
+            wav: tmpPath,
+            lang: opts.lang || 'pt',
+            interim: Boolean(opts.interim),
+          }) + '\n',
           'utf-8'
         );
       });

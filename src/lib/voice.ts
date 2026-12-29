@@ -141,17 +141,25 @@ function startDesktopNativeCapture(options: VoiceCaptureOptions): () => void {
   let processor: ScriptProcessorNode | null = null;
   let source: MediaStreamAudioSourceNode | null = null;
   let maxTimer: number | null = null;
+  let interimTimer: number | null = null;
 
   const chunks: Float32Array[] = [];
   let sampleRate = 48000;
   let startedAt = Date.now();
   let heardSpeech = false;
   let lastVoiceAt = Date.now();
+  let interimInFlight = false;
+  let lastInterimChunkCount = 0;
+  let lastInterimText = '';
 
   const cleanupAudio = () => {
     if (maxTimer !== null) {
       window.clearTimeout(maxTimer);
       maxTimer = null;
+    }
+    if (interimTimer !== null) {
+      window.clearInterval(interimTimer);
+      interimTimer = null;
     }
     try {
       processor?.disconnect();
@@ -176,6 +184,35 @@ function startDesktopNativeCapture(options: VoiceCaptureOptions): () => void {
     options.onLevel?.(0);
   };
 
+  const runInterimPass = async () => {
+    if (stopped || finishing || interimInFlight || !heardSpeech) return;
+    if (chunks.length <= lastInterimChunkCount + 2) return;
+    interimInFlight = true;
+    const snapCount = chunks.length;
+    const snapshot = chunks.slice();
+    try {
+      const wav = encodeWav16k(snapshot, sampleRate);
+      const res = await desktopBridge.transcribeAudio(wav, {
+        lang: 'pt',
+        interim: true,
+        apiKey: options.sttApiKey,
+        baseUrl: options.sttBaseUrl,
+      });
+      if (!stopped && !finishing && res.ok && res.text.trim()) {
+        const clean = res.text.trim();
+        lastInterimChunkCount = snapCount;
+        if (clean !== lastInterimText) {
+          lastInterimText = clean;
+          options.onInterim?.(clean);
+        }
+      }
+    } catch {
+      // ignore transient interim errors
+    } finally {
+      interimInFlight = false;
+    }
+  };
+
   const finishAndTranscribe = async (cancelOnly = false) => {
     if (finishing) return;
     finishing = true;
@@ -186,8 +223,15 @@ function startDesktopNativeCapture(options: VoiceCaptureOptions): () => void {
       return;
     }
 
-    if (chunks.length === 0 || (!heardSpeech && Date.now() - startedAt < 700)) {
+    if (chunks.length === 0 || (!heardSpeech && !lastInterimText && Date.now() - startedAt < 700)) {
       options.onError?.('no-speech');
+      options.onEnd?.();
+      return;
+    }
+
+    // If interim already transcribed the latest audio, execute immediately with zero extra wait!
+    if (lastInterimText && chunks.length - lastInterimChunkCount <= 4) {
+      options.onFinal(lastInterimText);
       options.onEnd?.();
       return;
     }
@@ -197,18 +241,21 @@ function startDesktopNativeCapture(options: VoiceCaptureOptions): () => void {
       const wav = encodeWav16k(chunks, sampleRate);
       const res = await desktopBridge.transcribeAudio(wav, {
         lang: 'pt',
+        interim: false,
         apiKey: options.sttApiKey,
         baseUrl: options.sttBaseUrl,
       });
-      if (res.ok && res.text.trim()) {
-        options.onFinal(res.text.trim());
-      } else if (res.ok && !res.text.trim()) {
+      const finalText = (res.ok && res.text.trim()) || lastInterimText;
+      if (finalText) {
+        options.onFinal(finalText);
+      } else if (res.ok) {
         options.onError?.('no-speech');
       } else {
         options.onError?.(res.message || 'transcription-failed');
       }
     } catch {
-      options.onError?.('transcription-failed');
+      if (lastInterimText) options.onFinal(lastInterimText);
+      else options.onError?.('transcription-failed');
     } finally {
       options.onEnd?.();
     }
@@ -234,7 +281,6 @@ function startDesktopNativeCapture(options: VoiceCaptureOptions): () => void {
       try {
         stream = await navigator.mediaDevices.getUserMedia(constraints);
       } catch {
-        // Automatic fallback to default working microphone if selected device failed
         stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       }
 
@@ -259,7 +305,6 @@ function startDesktopNativeCapture(options: VoiceCaptureOptions): () => void {
         const input = ev.inputBuffer.getChannelData(0);
         chunks.push(new Float32Array(input));
 
-        // Compute RMS volume level (0..1)
         let sumSq = 0;
         for (let i = 0; i < input.length; i += 1) sumSq += input[i] * input[i];
         const rms = Math.sqrt(sumSq / input.length);
@@ -270,19 +315,22 @@ function startDesktopNativeCapture(options: VoiceCaptureOptions): () => void {
         if (rms > 0.013) {
           heardSpeech = true;
           lastVoiceAt = now;
-        } else if (heardSpeech && now - lastVoiceAt > 1350 && now - startedAt > 750) {
+        } else if (heardSpeech && now - lastVoiceAt > 1050 && now - startedAt > 650) {
           void finishAndTranscribe(false);
         }
       };
 
       source.connect(processor);
-      // Keep ScriptProcessor alive without playing mic audio back to speakers
       const silentGain = ctx.createGain();
       silentGain.gain.value = 0;
       processor.connect(silentGain);
       silentGain.connect(ctx.destination);
 
-      // Safety cap: stop automatically after 14s
+      // Stream live partial transcripts every 650ms while speaking
+      interimTimer = window.setInterval(() => {
+        void runInterimPass();
+      }, 650);
+
       maxTimer = window.setTimeout(() => {
         void finishAndTranscribe(false);
       }, 14000);
@@ -302,20 +350,157 @@ function startDesktopNativeCapture(options: VoiceCaptureOptions): () => void {
 
   void boot();
 
-  // Calling stop() stops recording and immediately transcribes what was spoken!
   return () => {
     stopped = true;
     void finishAndTranscribe(false);
   };
 }
 
+function startDesktopContinuousWakeCapture(options: VoiceCaptureOptions): () => void {
+  let stopped = false;
+  let stream: MediaStream | null = null;
+  let ctx: AudioContext | null = null;
+  let processor: ScriptProcessorNode | null = null;
+  let source: MediaStreamAudioSourceNode | null = null;
+
+  let sampleRate = 48000;
+  let speaking = false;
+  let speechStartAt = 0;
+  let lastVoiceAt = 0;
+  let utteranceChunks: Float32Array[] = [];
+  let preRoll: Float32Array[] = [];
+  let busy = false;
+
+  const cleanup = () => {
+    try {
+      processor?.disconnect();
+    } catch {
+      // ignore
+    }
+    try {
+      source?.disconnect();
+    } catch {
+      // ignore
+    }
+    try {
+      void ctx?.close();
+    } catch {
+      // ignore
+    }
+    stream?.getTracks().forEach((t) => t.stop());
+    processor = null;
+    source = null;
+    ctx = null;
+    stream = null;
+  };
+
+  const flushUtterance = async (snap: Float32Array[]) => {
+    if (stopped || busy || snap.length < 4) return;
+    busy = true;
+    try {
+      const wav = encodeWav16k(snap, sampleRate);
+      const res = await desktopBridge.transcribeAudio(wav, {
+        lang: 'pt',
+        interim: true,
+        apiKey: options.sttApiKey,
+        baseUrl: options.sttBaseUrl,
+      });
+      if (!stopped && res.ok && res.text.trim()) {
+        options.onFinal(res.text.trim());
+      }
+    } catch {
+      // ignore
+    } finally {
+      busy = false;
+    }
+  };
+
+  const boot = async () => {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: options.deviceId
+          ? {
+              deviceId: { ideal: options.deviceId },
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            }
+          : {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+      });
+      if (stopped) {
+        cleanup();
+        return;
+      }
+
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      ctx = new AudioCtx();
+      sampleRate = ctx.sampleRate || 48000;
+      source = ctx.createMediaStreamSource(stream);
+      processor = ctx.createScriptProcessor(4096, 1, 1);
+
+      processor.onaudioprocess = (ev) => {
+        if (stopped) return;
+        const frame = new Float32Array(ev.inputBuffer.getChannelData(0));
+        let sumSq = 0;
+        for (let i = 0; i < frame.length; i += 1) sumSq += frame[i] * frame[i];
+        const rms = Math.sqrt(sumSq / frame.length);
+        const now = Date.now();
+
+        if (!speaking) {
+          preRoll.push(frame);
+          if (preRoll.length > 5) preRoll.shift();
+          if (rms > 0.018 && !busy) {
+            speaking = true;
+            speechStartAt = now;
+            lastVoiceAt = now;
+            utteranceChunks = [...preRoll];
+          }
+          return;
+        }
+
+        utteranceChunks.push(frame);
+        if (rms > 0.014) {
+          lastVoiceAt = now;
+        }
+
+        const silenceMs = now - lastVoiceAt;
+        const durMs = now - speechStartAt;
+        if (silenceMs > 820 || durMs > 5200) {
+          const snap = utteranceChunks;
+          utteranceChunks = [];
+          speaking = false;
+          void flushUtterance(snap);
+        }
+      };
+
+      source.connect(processor);
+      const silentGain = ctx.createGain();
+      silentGain.gain.value = 0;
+      processor.connect(silentGain);
+      silentGain.connect(ctx.destination);
+    } catch {
+      cleanup();
+    }
+  };
+
+  void boot();
+
+  return () => {
+    stopped = true;
+    cleanup();
+  };
+}
+
 export function startVoiceCapture(options: VoiceCaptureOptions): (() => void) | null {
-  // In Electron Desktop, always use real getUserMedia + local faster-whisper WAV pipeline
-  // (Chromium's webkitSpeechRecognition fails with network error in Electron builds)
   if (isDesktopRuntime()) {
     if (options.continuous) {
-      // Continuous wake-word mode uses push-to-talk shortcut on desktop to keep CPU idle
-      return null;
+      return startDesktopContinuousWakeCapture(options);
     }
     return startDesktopNativeCapture(options);
   }

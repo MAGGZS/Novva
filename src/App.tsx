@@ -749,7 +749,10 @@ export function App() {
       sttApiKey: state.settings.ai.openaiApiKey || undefined,
       sttBaseUrl: state.settings.ai.openaiBaseUrl || undefined,
       onLevel: (lvl) => setMicLevel(lvl),
-      onInterim: (interim) => setPrompt(interim),
+      onInterim: (interim) => {
+        setPrompt(interim);
+        showFeedback(interim, { tag: 'Ouvindo', durationMs: 6000 });
+      },
       onTranscribing: () => {
         setListening(false);
         setMicLevel(0);
@@ -811,6 +814,9 @@ export function App() {
       if (cancelled) return;
       stopFn = startVoiceCapture({
         continuous: true,
+        deviceId: state.settings.micDeviceId || undefined,
+        sttApiKey: state.settings.ai.openaiApiKey || undefined,
+        sttBaseUrl: state.settings.ai.openaiBaseUrl || undefined,
         onFinal: (transcript) => {
           const match = transcript.match(wakeRegex);
           if (!match) return;
@@ -836,7 +842,17 @@ export function App() {
       if (restartTimer) window.clearTimeout(restartTimer);
       stopFn?.();
     };
-  }, [assistantName, state.settings.callSound, state.settings.wakeWordEnabled, listening, executePrompt, showFeedback]);
+  }, [
+    assistantName,
+    state.settings.ai.openaiApiKey,
+    state.settings.ai.openaiBaseUrl,
+    state.settings.callSound,
+    state.settings.micDeviceId,
+    state.settings.wakeWordEnabled,
+    listening,
+    executePrompt,
+    showFeedback,
+  ]);
 
   // Screen recording handlers
   const handleStopRecording = useCallback(() => {

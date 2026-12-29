@@ -77,12 +77,16 @@ def main():
                 continue
 
             audio = read_wav_float32(wav_path)
+            is_interim = bool(req.get("interim"))
             segments, _info = model.transcribe(
                 audio,
                 language=lang,
                 beam_size=1,
+                best_of=1,
+                without_timestamps=True,
                 vad_filter=True,
-                vad_parameters={"min_silence_duration_ms": 350},
+                vad_parameters={"min_silence_duration_ms": 220 if is_interim else 320},
+                no_speech_threshold=0.65,
                 condition_on_previous_text=False,
             )
             text = " ".join(seg.text.strip() for seg in segments if seg.text and seg.text.strip()).strip()

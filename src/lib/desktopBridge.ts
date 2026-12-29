@@ -78,7 +78,7 @@ interface DesktopApi {
   getSttStatus: () => Promise<{ ready: boolean; model: string | null; error: string | null }>;
   transcribeAudio: (
     buffer: ArrayBuffer,
-    opts?: { lang?: string; apiKey?: string; baseUrl?: string }
+    opts?: { lang?: string; interim?: boolean; apiKey?: string; baseUrl?: string }
   ) => Promise<{ ok: boolean; text: string; engine?: string; message?: string }>;
   llmPostJson: (
     url: string,
@@ -484,7 +484,7 @@ export const desktopBridge = {
 
   async transcribeAudio(
     buffer: ArrayBuffer,
-    opts?: { lang?: string; apiKey?: string; baseUrl?: string }
+    opts?: { lang?: string; interim?: boolean; apiKey?: string; baseUrl?: string }
   ): Promise<{ ok: boolean; text: string; engine?: string; message?: string }> {
     if (window.novvaDesktop) return window.novvaDesktop.transcribeAudio(buffer, opts);
     return { ok: false, text: '', message: 'Transcrição nativa disponível no app desktop.' };
