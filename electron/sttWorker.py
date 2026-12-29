@@ -2,10 +2,23 @@ import json
 import os
 import sys
 import traceback
+import wave
+import numpy as np
 
 # Persistent warm PT-BR Speech-to-Text worker powered by faster-whisper
 # Protocol: reads one JSON line per request from stdin: {"id": "...", "wav": "C:\\...\\clip.wav", "lang": "pt"}
 # Writes one JSON line per response to stdout: {"id": "...", "ok": true, "text": "..."}
+
+
+def read_wav_float32(wav_path):
+    """Read 16kHz mono 16-bit PCM WAV directly into float32 numpy array (bypasses PyAV)."""
+    with wave.open(wav_path, "rb") as wf:
+        frames = wf.readframes(wf.getnframes())
+        channels = wf.getnchannels()
+    pcm = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+    if channels > 1:
+        pcm = pcm.reshape(-1, channels).mean(axis=1)
+    return pcm
 
 def emit(obj):
     sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
@@ -63,8 +76,9 @@ def main():
                 emit({"id": req_id, "ok": False, "error": "Arquivo de áudio não encontrado."})
                 continue
 
+            audio = read_wav_float32(wav_path)
             segments, _info = model.transcribe(
-                wav_path,
+                audio,
                 language=lang,
                 beam_size=1,
                 vad_filter=True,

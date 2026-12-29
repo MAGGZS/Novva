@@ -172,6 +172,9 @@ async function transcribeWavBuffer(arrayBuffer, opts = {}) {
           engine: `faster-whisper (${workerModel || 'local'})`,
         };
       }
+      if (result.message) {
+        workerError = result.message;
+      }
     }
 
     // 2. Fallback: OpenAI / Groq Whisper API if configured by user
