@@ -25,6 +25,12 @@ interface DesktopApi {
   setAutoHideFullscreen: (enabled: boolean) => void;
   setAutoHideBrowser: (enabled: boolean) => void;
   setWindowHidden: (hidden: boolean) => void;
+  openAppWindow: (initialTab?: string) => void;
+  openOnboarding: () => void;
+  completeOnboarding: (openFullWindow?: boolean) => void;
+  windowControl: (action: 'minimize' | 'maximize' | 'close' | 'to-island') => void;
+  onStateSynced: (cb: (state: NovvaPersistedState) => void) => () => void;
+  onNavigateTab: (cb: (tab: string) => void) => () => void;
   getTelemetry: () => Promise<TelemetrySnapshot>;
   killProcess: (pid: number) => Promise<{ ok: boolean; message: string }>;
   scanTemp: () => Promise<{ ok: boolean; mb: number; filesCount: number; filesRemoved: number }>;
@@ -162,6 +168,32 @@ export const desktopBridge = {
 
   setWindowHidden(hidden: boolean) {
     window.novvaDesktop?.setWindowHidden(hidden);
+  },
+
+  openAppWindow(initialTab?: string) {
+    window.novvaDesktop?.openAppWindow(initialTab);
+  },
+
+  openOnboarding() {
+    window.novvaDesktop?.openOnboarding();
+  },
+
+  completeOnboarding(openFullWindow?: boolean) {
+    window.novvaDesktop?.completeOnboarding(openFullWindow);
+  },
+
+  windowControl(action: 'minimize' | 'maximize' | 'close' | 'to-island') {
+    window.novvaDesktop?.windowControl(action);
+  },
+
+  onStateSynced(cb: (state: NovvaPersistedState) => void): () => void {
+    if (window.novvaDesktop) return window.novvaDesktop.onStateSynced(cb);
+    return () => {};
+  },
+
+  onNavigateTab(cb: (tab: string) => void): () => void {
+    if (window.novvaDesktop) return window.novvaDesktop.onNavigateTab(cb);
+    return () => {};
   },
 
   async getTelemetry(): Promise<TelemetrySnapshot> {

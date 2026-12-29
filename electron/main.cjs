@@ -16,9 +16,12 @@ const bridge = require('./systemBridge.cjs');
 const voiceBridge = require('./voiceBridge.cjs');
 const { createUpdater } = require('./updater.cjs');
 
-let mainWindow = null;
+let mainWindow = null; // Top Dynamic Island overlay
+let appWindow = null; // Full resizable desktop app window
+let onboardingWindow = null; // Initial setup & permissions window
 let tray = null;
 let updater = null;
+
 let currentMode = 'bar'; // 'bar' | 'fullscreen'
 let currentBarPosition = 'top-center'; // 'top-center' | 'top-left' | 'top-right'
 let autoHideFullscreen = true;
@@ -28,13 +31,46 @@ let manualHidden = false;
 let autoHidePollTimer = null;
 
 const BAR_WIDTH = 1040;
-const BAR_HEIGHT = 660;
+const BAR_HEIGHT = 680;
 
 function getStorePath() {
   return path.join(app.getPath('userData'), 'novva-state.json');
 }
 
-function positionWindow(mode = 'bar') {
+function readStoredState() {
+  try {
+    const file = getStorePath();
+    if (!fs.existsSync(file)) return null;
+    return JSON.parse(fs.readFileSync(file, 'utf-8'));
+  } catch {
+    return null;
+  }
+}
+
+function getIconPath(ext = 'png') {
+  const candidates = [
+    path.join(__dirname, '..', 'build', `icon.${ext}`),
+    path.join(process.resourcesPath || '', 'app.asar', 'build', `icon.${ext}`),
+    path.join(__dirname, '..', 'public', 'icon.png'),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return undefined;
+}
+
+function loadAppUrl(win, viewName, extraQuery = {}) {
+  const devUrl = process.env.NOVVA_DEV_URL;
+  const query = { view: viewName, ...extraQuery };
+  if (devUrl) {
+    const params = new URLSearchParams(query).toString();
+    win.loadURL(`${devUrl}?${params}`);
+  } else {
+    win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), { query });
+  }
+}
+
+function positionBarWindow(mode = 'bar') {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const display = screen.getPrimaryDisplay();
   const { x: dx, y: dy, width: dw, height: dh } = display.bounds;
@@ -52,7 +88,12 @@ function positionWindow(mode = 'bar') {
   }
 }
 
-function createWindow() {
+function createBarWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.showInactive();
+    return mainWindow;
+  }
+
   const display = screen.getPrimaryDisplay();
   const { x: dx, y: dy, width: dw } = display.bounds;
   const w = Math.min(BAR_WIDTH, dw);
@@ -63,6 +104,7 @@ function createWindow() {
     y: dy,
     width: w,
     height: BAR_HEIGHT,
+    icon: getIconPath('png'),
     frame: false,
     transparent: true,
     hasShadow: false,
@@ -87,14 +129,7 @@ function createWindow() {
   mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
   mainWindow.setIgnoreMouseEvents(true, { forward: true });
 
-  const devUrl = process.env.NOVVA_DEV_URL;
-  if (devUrl) {
-    mainWindow.loadURL(devUrl);
-  } else {
-    mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
-  }
-
-  screen.on('display-metrics-changed', () => positionWindow(currentMode));
+  loadAppUrl(mainWindow, 'bar');
 
   mainWindow.on('blur', () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -102,7 +137,92 @@ function createWindow() {
     mainWindow.webContents.send('novva:shortcut', 'window-blur');
   });
 
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+
   startFullscreenWatcher();
+  return mainWindow;
+}
+
+function createOnboardingWindow() {
+  if (onboardingWindow && !onboardingWindow.isDestroyed()) {
+    onboardingWindow.show();
+    onboardingWindow.focus();
+    return onboardingWindow;
+  }
+
+  onboardingWindow = new BrowserWindow({
+    width: 780,
+    height: 580,
+    minWidth: 680,
+    minHeight: 520,
+    center: true,
+    icon: getIconPath('png'),
+    frame: false,
+    transparent: false,
+    resizable: true,
+    backgroundColor: '#080911',
+    title: 'Novva · Configuração Inicial',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  loadAppUrl(onboardingWindow, 'onboarding');
+
+  onboardingWindow.on('closed', () => {
+    onboardingWindow = null;
+    // If user closes onboarding without launching the bar, ensure the bar opens so app stays accessible
+    if (!mainWindow && !appWindow) {
+      createBarWindow();
+    }
+  });
+
+  return onboardingWindow;
+}
+
+function createAppWindow(initialTab) {
+  if (appWindow && !appWindow.isDestroyed()) {
+    appWindow.show();
+    appWindow.focus();
+    if (initialTab) {
+      appWindow.webContents.send('novva:navigate-tab', initialTab);
+    }
+    return appWindow;
+  }
+
+  appWindow = new BrowserWindow({
+    width: 1120,
+    height: 720,
+    minWidth: 880,
+    minHeight: 580,
+    center: true,
+    icon: getIconPath('png'),
+    frame: false,
+    transparent: false,
+    resizable: true,
+    backgroundColor: '#080911',
+    title: 'Novva',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      webviewTag: true,
+    },
+  });
+
+  loadAppUrl(appWindow, 'window', initialTab ? { tab: initialTab } : {});
+
+  appWindow.on('closed', () => {
+    appWindow = null;
+  });
+
+  return appWindow;
 }
 
 function startFullscreenWatcher() {
@@ -133,15 +253,24 @@ function startFullscreenWatcher() {
 }
 
 function createTray() {
-  const svg = encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><rect x="2" y="4" width="12" height="8" rx="4" fill="#fafafa"/><circle cx="6" cy="8" r="1.4" fill="#09090b"/><circle cx="10" cy="8" r="1.4" fill="#09090b"/></svg>'
-  );
-  const icon = nativeImage.createFromDataURL(`data:image/svg+xml;charset=utf-8,${svg}`);
+  const iconFile = getIconPath('png');
+  let icon;
+  if (iconFile) {
+    icon = nativeImage.createFromPath(iconFile).resize({ width: 16, height: 16 });
+  } else {
+    const svg = encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="#060608"/><circle cx="8" cy="8" r="5" fill="#f4f4f7"/><rect x="5.8" y="6.7" width="1.2" height="2.4" rx="0.6" fill="#09090b"/><rect x="9" y="6.7" width="1.2" height="2.4" rx="0.6" fill="#09090b"/></svg>'
+    );
+    icon = nativeImage.createFromDataURL(`data:image/svg+xml;charset=utf-8,${svg}`);
+  }
   tray = new Tray(icon);
   tray.setToolTip('Novva');
 
   const menu = Menu.buildFromTemplate([
-    { label: 'Abrir barra (Alt+Space)', click: () => sendShortcut('toggle-bar') },
+    { label: 'Abrir Ilha Dinâmica (Alt+Space)', click: () => sendShortcut('toggle-bar') },
+    { label: 'Abrir em Janela Completa', click: () => createAppWindow() },
+    { label: 'Permissões e Boas-vindas', click: () => createOnboardingWindow() },
+    { type: 'separator' },
     { label: 'Menu radial (Alt+Q)', click: () => sendShortcut('toggle-radial') },
     { label: 'Modo foco (Alt+J)', click: () => sendShortcut('toggle-hud') },
     { label: 'Borrão de privacidade (Alt+Shift+B)', click: () => sendShortcut('toggle-privacy') },
@@ -162,6 +291,9 @@ function createTray() {
 }
 
 function sendShortcut(action) {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createBarWindow();
+  }
   if (!mainWindow || mainWindow.isDestroyed()) return;
   manualHidden = false;
   hiddenByAutoHide = false;
@@ -176,6 +308,14 @@ function registerShortcuts() {
   globalShortcut.register('Alt+Q', () => sendShortcut('toggle-radial'));
   globalShortcut.register('Alt+T', () => sendShortcut('open-translate'));
   globalShortcut.register('Alt+J', () => sendShortcut('toggle-hud'));
+}
+
+function broadcastEvent(channel, payload, excludeWebContentsId) {
+  for (const win of [mainWindow, appWindow, onboardingWindow]) {
+    if (win && !win.isDestroyed() && win.webContents.id !== excludeWebContentsId) {
+      win.webContents.send(channel, payload);
+    }
+  }
 }
 
 function registerIpc() {
@@ -195,13 +335,13 @@ function registerIpc() {
   });
 
   ipcMain.on('novva:set-overlay-mode', (_event, mode) => {
-    positionWindow(mode === 'fullscreen' ? 'fullscreen' : 'bar');
+    positionBarWindow(mode === 'fullscreen' ? 'fullscreen' : 'bar');
   });
 
   ipcMain.on('novva:set-bar-position', (_event, pos) => {
     if (pos === 'top-left' || pos === 'top-right' || pos === 'top-center') {
       currentBarPosition = pos;
-      if (currentMode === 'bar') positionWindow('bar');
+      if (currentMode === 'bar') positionBarWindow('bar');
     }
   });
 
@@ -220,6 +360,44 @@ function registerIpc() {
       mainWindow.hide();
     } else {
       mainWindow.showInactive();
+    }
+  });
+
+  // Multi-window transitions (Onboarding <-> Bar <-> Full App Window)
+  ipcMain.on('novva:open-app-window', (_event, initialTab) => {
+    createAppWindow(typeof initialTab === 'string' ? initialTab : undefined);
+  });
+
+  ipcMain.on('novva:open-onboarding', () => {
+    createOnboardingWindow();
+  });
+
+  ipcMain.on('novva:complete-onboarding', (_event, openFullWindow) => {
+    createBarWindow();
+    if (openFullWindow) {
+      createAppWindow();
+    }
+    if (onboardingWindow && !onboardingWindow.isDestroyed()) {
+      onboardingWindow.close();
+    }
+  });
+
+  ipcMain.on('novva:window-control', (event, action) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed()) return;
+    if (action === 'minimize') win.minimize();
+    else if (action === 'maximize') {
+      if (win.isMaximized()) win.unmaximize();
+      else win.maximize();
+    } else if (action === 'close') {
+      win.close();
+    } else if (action === 'to-island') {
+      createBarWindow();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.show();
+        mainWindow.focus();
+      }
+      if (win !== mainWindow) win.close();
     }
   });
 
@@ -256,14 +434,13 @@ function registerIpc() {
   ipcMain.handle('novva:cli-detect', () => bridge.detectCodingClis());
   ipcMain.handle('novva:cli-run', (_e, payload) =>
     bridge.runCodingCli(payload, (ev) => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('novva:cli-event', ev);
-      }
+      broadcastEvent('novva:cli-event', ev);
     })
   );
   ipcMain.handle('novva:cli-cancel', () => bridge.cancelCodingCli());
-  ipcMain.handle('novva:pick-folder', async () => {
-    const res = await dialog.showOpenDialog(mainWindow, {
+  ipcMain.handle('novva:pick-folder', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender) || appWindow || mainWindow;
+    const res = await dialog.showOpenDialog(win || undefined, {
       title: 'Selecionar pasta do projeto',
       properties: ['openDirectory'],
     });
@@ -275,7 +452,7 @@ function registerIpc() {
     voiceBridge.transcribeWavBuffer(buffer, opts || {})
   );
 
-  // CORS-free LLM JSON relay in main process (strictly allowlisted HTTPS/localhost endpoints)
+  // CORS-free LLM JSON relay
   ipcMain.handle('novva:llm-post-json', async (_e, { url, headers, body }) => {
     try {
       const parsed = new URL(String(url || ''));
@@ -312,23 +489,19 @@ function registerIpc() {
 
   ipcMain.handle('novva:update-state', () => updater?.getState() || null);
   ipcMain.handle('novva:update-check', (_e, source) => updater?.checkForUpdates(source));
-  ipcMain.handle('novva:update-pick-local', () => updater?.pickLocalUpdate(mainWindow));
+  ipcMain.handle('novva:update-pick-local', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender) || appWindow || mainWindow;
+    return updater?.pickLocalUpdate(win);
+  });
   ipcMain.handle('novva:update-download', () => updater?.downloadUpdate());
   ipcMain.handle('novva:update-install', () => updater?.installUpdate() || false);
 
-  ipcMain.handle('novva:store-read', () => {
-    try {
-      const file = getStorePath();
-      if (!fs.existsSync(file)) return null;
-      return JSON.parse(fs.readFileSync(file, 'utf-8'));
-    } catch {
-      return null;
-    }
-  });
+  ipcMain.handle('novva:store-read', () => readStoredState());
 
-  ipcMain.handle('novva:store-write', (_e, payload) => {
+  ipcMain.handle('novva:store-write', (event, payload) => {
     try {
       fs.writeFileSync(getStorePath(), JSON.stringify(payload, null, 2), 'utf-8');
+      broadcastEvent('novva:state-synced', payload, event.sender.id);
       return true;
     } catch {
       return false;
@@ -337,8 +510,16 @@ function registerIpc() {
 }
 
 app.whenReady().then(() => {
-  // Explicitly grant microphone, media & notification permissions inside Electron
-  const allowedPerms = new Set(['media', 'microphone', 'audioCapture', 'mediaKeySystem', 'notifications']);
+  // Explicitly grant microphone, camera, media & notification permissions inside Electron
+  const allowedPerms = new Set([
+    'media',
+    'microphone',
+    'camera',
+    'audioCapture',
+    'videoCapture',
+    'mediaKeySystem',
+    'notifications',
+  ]);
   session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
     callback(allowedPerms.has(permission));
   });
@@ -347,15 +528,22 @@ app.whenReady().then(() => {
   });
 
   updater = createUpdater((status) => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('novva:update-status', status);
-    }
+    broadcastEvent('novva:update-status', status);
   });
+
   registerIpc();
-  createWindow();
   createTray();
   registerShortcuts();
+  screen.on('display-metrics-changed', () => positionBarWindow(currentMode));
   voiceBridge.warmUp();
+
+  // Show normal Onboarding & Permissions window first if not completed yet!
+  const saved = readStoredState();
+  if (saved?.settings?.onboardingDone) {
+    createBarWindow();
+  } else {
+    createOnboardingWindow();
+  }
 });
 
 app.on('will-quit', () => {
@@ -366,5 +554,5 @@ app.on('will-quit', () => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  // Keep alive in tray when windows are closed unless user chooses Exit
 });

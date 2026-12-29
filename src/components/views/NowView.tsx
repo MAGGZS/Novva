@@ -81,7 +81,7 @@ export function NowView({
       <div className="flex flex-col justify-between gap-4 pb-4 sm:col-span-5 sm:pb-0 sm:pr-5">
         <div>
           <div className="flex items-baseline justify-between gap-2">
-            <span className="font-mono text-4xl font-semibold tracking-tight ink-1 tabular-nums">
+            <span className="font-display text-4xl font-extrabold tracking-tight ink-1 tabular-nums">
               {clockText}
             </span>
             {weather && (
@@ -114,7 +114,7 @@ export function NowView({
               type="button"
               onClick={onRunRoutine}
               className={cn(
-                'novva-press inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium',
+                'novva-press inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold',
                 accent.bgSolid
               )}
             >
@@ -124,7 +124,7 @@ export function NowView({
             <button
               type="button"
               onClick={onStartPomodoro}
-              className="novva-press inline-flex items-center gap-1.5 rounded-lg border border-hairline surface-panel px-3 py-1.5 text-xs font-medium ink-2 hover:border-hairline-strong hover-ink-1"
+              className="novva-press inline-flex items-center gap-1.5 rounded-xl border border-hairline surface-panel px-3.5 py-2 text-xs font-semibold ink-2 hover:border-hairline-strong hover-ink-1"
             >
               <Timer className="size-3.5" />
               {activeTimer ? 'Foco ativo' : 'Foco 25m'}
@@ -226,7 +226,7 @@ export function NowView({
         <button
           type="button"
           onClick={() => onNavigate('system')}
-          className="novva-press group flex w-full items-center justify-between gap-4 rounded-xl border border-hairline surface-panel px-4 py-3 text-left hover:border-hairline-strong"
+          className="novva-press group flex w-full items-center justify-between gap-4 rounded-2xl border border-hairline surface-panel px-4 py-3 text-left hover:border-hairline-strong"
         >
           <div className="flex items-center gap-6 font-mono tabular-nums">
             <div>

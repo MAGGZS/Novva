@@ -2,35 +2,38 @@
 
 @layer base {
   :root {
-    /* Typography */
-    --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, sans-serif;
+    /* Reference-inspired Editorial + Hardware Typography */
+    --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, -apple-system, sans-serif;
+    --font-sans: "Figtree", ui-sans-serif, system-ui, -apple-system, sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-    /* Precision Hardware Surface Scale (overridden dynamically on :root by active SurfaceTheme) */
-    --novva-bezel: #08080a;
-    --novva-surface: #101013;
-    --novva-raised: #17171c;
-    --novva-inset: #0b0b0e;
+    /* Obsidian + Night Desk Surface Scale */
+    --novva-bezel: #050508;
+    --novva-surface: #111219;
+    --novva-raised: #191b25;
+    --novva-inset: #0a0b10;
 
     /* Hairline Borders & Tracks */
-    --novva-hairline: rgba(255, 255, 255, 0.07);
-    --novva-hairline-strong: rgba(255, 255, 255, 0.14);
-    --novva-divider: rgba(255, 255, 255, 0.07);
-    --novva-track: rgba(255, 255, 255, 0.11);
-    --novva-ring: rgba(255, 255, 255, 0.34);
+    --novva-hairline: rgba(205, 214, 246, 0.09);
+    --novva-hairline-strong: rgba(205, 214, 246, 0.18);
+    --novva-divider: rgba(205, 214, 246, 0.08);
+    --novva-track: rgba(205, 214, 246, 0.13);
+    --novva-ring: rgba(155, 243, 90, 0.45);
+    --novva-accent: #9bf35a;
 
-    /* High-contrast control pair (auto-inverts in Light theme) */
-    --novva-control-bg: #f4f4f6;
-    --novva-control-fg: #09090b;
+    /* Contrast control pair */
+    --novva-control-bg: #f2f4ff;
+    --novva-control-fg: #07080d;
 
     /* Four-tier Ink Hierarchy */
-    --novva-ink-1: #f4f4f6;
-    --novva-ink-2: #b4b4bd;
-    --novva-ink-3: #71717c;
-    --novva-ink-4: #484852;
+    --novva-ink-1: #f2f4ff;
+    --novva-ink-2: #aeb4d0;
+    --novva-ink-3: #767c99;
+    --novva-ink-4: #4b5068;
 
-    /* Motion Curves (Emil Kowalski strong ease-out) */
+    /* Silky Physics Motion Curves */
     --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-silk: cubic-bezier(0.22, 1, 0.36, 1);
     --ease-in-out-strong: cubic-bezier(0.77, 0, 0.175, 1);
   }
 
@@ -49,6 +52,14 @@
     overflow: hidden;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    letter-spacing: -0.025em;
   }
 
   button,
@@ -76,17 +87,33 @@
   }
 }
 
-/* Tactile press feedback — compositor only */
+/* Native desktop window dragging regions */
+.novva-drag {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.novva-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Editorial Display Utility */
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
+}
+
+/* Silky tactile press feedback — compositor only */
 .novva-press {
-  transition: transform 130ms var(--ease-out-strong), background-color 140ms ease,
-    border-color 140ms ease, color 140ms ease, opacity 140ms ease;
+  transition: transform 140ms var(--ease-out-strong), background-color 160ms ease,
+    border-color 160ms ease, color 160ms ease, opacity 160ms ease, box-shadow 180ms ease;
 }
 
 .novva-press:active:not(:disabled) {
   transform: scale(0.97);
 }
 
-/* Semantic surface & theme-safe helpers */
+/* Semantic surface helpers */
 .surface-bezel {
   background-color: var(--novva-bezel);
 }
@@ -153,11 +180,42 @@
   box-shadow: 0 0 0 1.5px var(--novva-ring);
 }
 
+/* Custom Novva loader keyframes (compositor-only transform + opacity) */
+@keyframes novva-orbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes novva-orbit-rev {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+.novva-orbit {
+  animation: novva-orbit 2.4s linear infinite;
+}
+
+.novva-orbit-rev {
+  animation: novva-orbit-rev 3.6s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .novva-press {
     transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
   }
   .novva-press:active:not(:disabled) {
     transform: none;
+  }
+  .novva-orbit,
+  .novva-orbit-rev {
+    animation: none;
   }
 }

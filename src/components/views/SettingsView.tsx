@@ -219,6 +219,16 @@ export function SettingsView({
                 onCheckedChange={(v) => patch({ clipboardMediaWatch: v })}
               />
             </div>
+
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => desktopBridge.openOnboarding()}
+                className="novva-press rounded-lg border border-hairline surface-panel px-2.5 py-1.5 text-[11px] font-medium ink-2 hover:border-hairline-strong hover-ink-1"
+              >
+                Abrir janela de permissões (Mic / Câmera)
+              </button>
+            </div>
           </div>
 
           <div className="space-y-2.5 overflow-y-auto pt-3 pr-1 sm:col-span-6 sm:pl-4 sm:pt-0">

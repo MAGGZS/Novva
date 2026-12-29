@@ -2,9 +2,12 @@ appId: br.com.novva.desktop
 productName: Novva
 directories:
   output: release
+  buildResources: build
 files:
   - dist/**/*
   - electron/**/*
+  - build/icon.png
+  - build/icon.ico
   - package.json
 asarUnpack:
   - electron/sttWorker.py
@@ -14,6 +17,7 @@ publish:
     repo: Novva
     releaseType: release
 win:
+  icon: build/icon.ico
   target:
     - target: nsis
       arch:
@@ -27,11 +31,19 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
+  shortcutName: Novva
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
   differentialPackage: true
+portable:
+  artifactName: "${productName}-${version}-portable.${ext}"
 mac:
+  icon: build/icon.png
   target:
     - dmg
 linux:
+  icon: build/icon.png
   target:
     - AppImage
     - deb

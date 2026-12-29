@@ -2,16 +2,26 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import {
+  AppWindow,
   ArrowUp,
+  CalendarCheck2,
+  ChevronUp,
   Compass,
+  Cpu,
   Eye,
   EyeOff,
+  Home,
   Maximize2,
+  MessageSquare,
   Mic,
   MicOff,
+  Minus,
   Palette,
   Settings,
+  ShieldCheck,
+  Sparkles,
   Square,
+  Wrench,
   X,
 } from 'lucide-react';
 import { cn } from '@/lib/cn';
@@ -31,11 +41,13 @@ import {
 } from '@/lib/agentEngine';
 import { isVoiceSupported, speakText, startVoiceCapture, stopSpeaking } from '@/lib/voice';
 import { playAudioDataUrl, playCallSound, stopReminderAlarm } from '@/lib/sounds';
-import { NovvaMascot } from '@/components/NovvaMascot';
+import { MASCOT_MOOD_LABELS, NovvaMascot } from '@/components/NovvaMascot';
+import { NovvaSplashLoader } from '@/components/NovvaLoader';
+import { OnboardingWindow } from '@/components/OnboardingWindow';
 import { RadialMenu, type RadialActionId } from '@/components/RadialMenu';
 import { FocusHud } from '@/components/FocusHud';
 import { ReminderAlert } from '@/components/ReminderAlert';
-import { IconAction, SegmentedControl } from '@/components/ui/Primitives';
+import { IconAction } from '@/components/ui/Primitives';
 import { NowView } from '@/components/views/NowView';
 import { ColumnsView } from '@/components/views/ColumnsView';
 import { ChatView } from '@/components/views/ChatView';
@@ -60,20 +72,53 @@ import type {
   WhatsAppDraft,
 } from '@/types/novva';
 
-const NAV_OPTIONS: Array<{ id: TabId; label: string }> = [
-  { id: 'now', label: 'Agora' },
-  { id: 'chat', label: 'Conversa' },
-  { id: 'system', label: 'Sistema' },
-  { id: 'workspace', label: 'Espaço' },
-  { id: 'studio', label: 'Estúdio' },
+type SectionId = TabId | 'customize' | 'settings';
+
+const SIDEBAR_ITEMS: Array<{
+  id: SectionId;
+  label: string;
+  subtitle: string;
+  icon: typeof Home;
+}> = [
+  { id: 'now', label: 'Agora', subtitle: 'Resumo do dia, mídia e atalhos', icon: Home },
+  { id: 'chat', label: 'Conversa', subtitle: 'IA conectada + mapa de memórias', icon: MessageSquare },
+  { id: 'workspace', label: 'Espaço', subtitle: 'Agenda, lembretes, rotinas e WhatsApp', icon: CalendarCheck2 },
+  { id: 'system', label: 'Sistema', subtitle: 'Saúde do PC, Pro Max e áudio por app', icon: Cpu },
+  { id: 'studio', label: 'Estúdio', subtitle: 'Agentes CLI, mídia, tradutor e pausa', icon: Wrench },
+  { id: 'customize', label: 'Meu Novva', subtitle: 'Mascote vivo e controle total da barra', icon: Palette },
+  { id: 'settings', label: 'Ajustes', subtitle: 'Voz, provedor de IA, integrações e update', icon: Settings },
 ];
 
 const SHELL_SPRING = {
   type: 'spring' as const,
-  stiffness: 360,
-  damping: 34,
-  mass: 0.9,
+  stiffness: 310,
+  damping: 30,
+  mass: 0.85,
 };
+
+function getInitialViewMode(): 'bar' | 'window' | 'onboarding' {
+  const params = new URLSearchParams(window.location.search);
+  const v = params.get('view');
+  if (v === 'onboarding' || v === 'window' || v === 'bar') return v;
+  return 'bar';
+}
+
+function getInitialSection(): SectionId {
+  const params = new URLSearchParams(window.location.search);
+  const t = params.get('tab');
+  if (
+    t === 'now' ||
+    t === 'chat' ||
+    t === 'workspace' ||
+    t === 'system' ||
+    t === 'studio' ||
+    t === 'customize' ||
+    t === 'settings'
+  ) {
+    return t;
+  }
+  return 'now';
+}
 
 function formatClock(date: Date): string {
   return date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -93,16 +138,61 @@ function formatTimerShort(seconds: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+function mergeHydratedState(saved: NovvaPersistedState): NovvaPersistedState {
+  const SEED_TASK_IDS = new Set(['task-1', 'task-2', 'task-3']);
+  const SEED_NOTE_IDS = new Set(['note-1']);
+  const SEED_MEM_IDS = new Set(['mem-1']);
+  const SEED_MACRO_IDS = new Set(['mac-1', 'mac-2']);
+  const SEED_PIN_IDS = new Set(['wp-1', 'wp-2']);
+  const SEED_MSG_IDS = new Set(['msg-welcome']);
+
+  const mergedBar = {
+    ...DEFAULT_BAR_CONFIG,
+    ...(saved.settings?.bar || {}),
+    shape: saved.settings?.bar?.shape ?? saved.settings?.barShape ?? DEFAULT_BAR_CONFIG.shape,
+  };
+  const mergedMascot = {
+    ...DEFAULT_MASCOT_CONFIG,
+    ...(saved.settings?.mascot || {}),
+  };
+
+  return {
+    ...DEFAULT_STATE,
+    ...saved,
+    settings: {
+      ...DEFAULT_STATE.settings,
+      ...(saved.settings || {}),
+      barShape: mergedBar.shape,
+      bar: mergedBar,
+      mascot: mergedMascot,
+      ai: { ...DEFAULT_STATE.settings.ai, ...(saved.settings?.ai || {}) },
+    },
+    tasks: (saved.tasks || []).filter((t) => !SEED_TASK_IDS.has(t.id)),
+    notes: (saved.notes || []).filter((n) => !SEED_NOTE_IDS.has(n.id)),
+    memories: (saved.memories || []).filter((m) => !SEED_MEM_IDS.has(m.id)),
+    macros: (saved.macros || []).filter((m) => !SEED_MACRO_IDS.has(m.id)),
+    phrases: saved.phrases || [],
+    reminders: saved.reminders || [],
+    routines: saved.routines || [],
+    webhooks: saved.webhooks || [],
+    whatsappPins: (saved.whatsappPins || []).filter((p) => !SEED_PIN_IDS.has(p.id)),
+    messages: (saved.messages || []).filter((m) => !SEED_MSG_IDS.has(m.id)),
+    xp: typeof saved.xp === 'number' ? saved.xp : 0,
+    snakeBest: typeof saved.snakeBest === 'number' ? saved.snakeBest : 0,
+    reflexBestMs: typeof saved.reflexBestMs === 'number' ? saved.reflexBestMs : null,
+  };
+}
+
 export function App() {
   const isDesktop = isDesktopRuntime();
+  const [viewMode, setViewMode] = useState<'bar' | 'window' | 'onboarding'>(getInitialViewMode);
+  const [windowSplash, setWindowSplash] = useState(() => getInitialViewMode() === 'window');
 
   const [state, setState] = useState<NovvaPersistedState>(DEFAULT_STATE);
   const [hydrated, setHydrated] = useState(false);
 
   const [expanded, setExpanded] = useState(!isDesktop);
-  const [activeTab, setActiveTab] = useState<TabId>('now');
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [activeSection, setActiveSection] = useState<SectionId>(getInitialSection);
   const [radialOpen, setRadialOpen] = useState(false);
   const [hudOpen, setHudOpen] = useState(false);
 
@@ -122,6 +212,7 @@ export function App() {
   const [cliSeed, setCliSeed] = useState<{ cli: CodingCliId; prompt: string; nonce: number } | null>(null);
   const [firingReminder, setFiringReminder] = useState<ReminderItem | null>(null);
   const lastClipUrlRef = useRef<string>('');
+  const skipNextWriteRef = useRef(false);
 
   // Screen recording state
   const [recording, setRecording] = useState(false);
@@ -164,6 +255,27 @@ export function App() {
     () => getSurfaceCssVars(bar.surface, bar.customAccentHex),
     [bar.surface, bar.customAccentHex]
   );
+
+  const xp = state.xp || 0;
+  const level = Math.floor(xp / 50) + 1;
+  const levelPct = (xp % 50) * 2;
+  const openTasksCount = state.tasks.filter((t) => !t.done).length;
+  const activeRemindersCount = state.reminders.filter((r) => !r.done).length;
+
+  // Branded window splash dismiss (~650ms)
+  useEffect(() => {
+    if (!windowSplash) return;
+    const id = window.setTimeout(() => setWindowSplash(false), 650);
+    return () => window.clearTimeout(id);
+  }, [windowSplash]);
+
+  // Sync active surface CSS vars to :root so Portals (Tooltips, Dialogs) match all themes
+  useEffect(() => {
+    const root = document.documentElement;
+    for (const [key, val] of Object.entries(surfaceVars)) {
+      root.style.setProperty(key, String(val));
+    }
+  }, [surfaceVars]);
 
   const showFeedback = useCallback(
     (
@@ -213,60 +325,50 @@ export function App() {
     [flashMood, showFeedback]
   );
 
-  // Hydrate persisted state (deep-merge new bar/mascot fields + strip legacy demo seeds)
+  // Hydrate persisted state
   useEffect(() => {
-    const SEED_TASK_IDS = new Set(['task-1', 'task-2', 'task-3']);
-    const SEED_NOTE_IDS = new Set(['note-1']);
-    const SEED_MEM_IDS = new Set(['mem-1']);
-    const SEED_MACRO_IDS = new Set(['mac-1', 'mac-2']);
-    const SEED_PIN_IDS = new Set(['wp-1', 'wp-2']);
-    const SEED_MSG_IDS = new Set(['msg-welcome']);
-
     void desktopBridge.readStore().then((saved) => {
       if (saved && saved.settings) {
-        const mergedBar = {
-          ...DEFAULT_BAR_CONFIG,
-          ...(saved.settings.bar || {}),
-          shape: saved.settings.bar?.shape ?? saved.settings.barShape ?? DEFAULT_BAR_CONFIG.shape,
-        };
-        const mergedMascot = {
-          ...DEFAULT_MASCOT_CONFIG,
-          ...(saved.settings.mascot || {}),
-        };
-
-        setState({
-          ...DEFAULT_STATE,
-          ...saved,
-          settings: {
-            ...DEFAULT_STATE.settings,
-            ...saved.settings,
-            barShape: mergedBar.shape,
-            bar: mergedBar,
-            mascot: mergedMascot,
-            ai: { ...DEFAULT_STATE.settings.ai, ...(saved.settings.ai || {}) },
-          },
-          tasks: (saved.tasks || []).filter((t) => !SEED_TASK_IDS.has(t.id)),
-          notes: (saved.notes || []).filter((n) => !SEED_NOTE_IDS.has(n.id)),
-          memories: (saved.memories || []).filter((m) => !SEED_MEM_IDS.has(m.id)),
-          macros: (saved.macros || []).filter((m) => !SEED_MACRO_IDS.has(m.id)),
-          phrases: saved.phrases || [],
-          reminders: saved.reminders || [],
-          routines: saved.routines || [],
-          webhooks: saved.webhooks || [],
-          whatsappPins: (saved.whatsappPins || []).filter((p) => !SEED_PIN_IDS.has(p.id)),
-          messages: (saved.messages || []).filter((m) => !SEED_MSG_IDS.has(m.id)),
-          xp: typeof saved.xp === 'number' ? saved.xp : 0,
-          snakeBest: typeof saved.snakeBest === 'number' ? saved.snakeBest : 0,
-          reflexBestMs: typeof saved.reflexBestMs === 'number' ? saved.reflexBestMs : null,
-        });
+        setState(mergeHydratedState(saved));
       }
       setHydrated(true);
+    });
+  }, []);
+
+  // Listen for live state sync from sibling Electron windows (Island <-> App Window <-> Onboarding)
+  useEffect(() => {
+    return desktopBridge.onStateSynced((synced) => {
+      if (synced && synced.settings) {
+        skipNextWriteRef.current = true;
+        setState(mergeHydratedState(synced));
+      }
+    });
+  }, []);
+
+  // Listen for cross-window tab navigation
+  useEffect(() => {
+    return desktopBridge.onNavigateTab((tab) => {
+      if (
+        tab === 'now' ||
+        tab === 'chat' ||
+        tab === 'workspace' ||
+        tab === 'system' ||
+        tab === 'studio' ||
+        tab === 'customize' ||
+        tab === 'settings'
+      ) {
+        setActiveSection(tab);
+      }
     });
   }, []);
 
   // Persist state locally
   useEffect(() => {
     if (!hydrated) return;
+    if (skipNextWriteRef.current) {
+      skipNextWriteRef.current = false;
+      return;
+    }
     void desktopBridge.writeStore(state);
   }, [state, hydrated]);
 
@@ -285,43 +387,38 @@ export function App() {
     });
   }, [showFeedback]);
 
-  // Sync active surface theme CSS variables to :root so Radix Portals (Tooltips, Dialogs) match Light/Dark themes
+  // Bar-specific Electron hooks (never run in onboarding/full window)
   useEffect(() => {
-    const root = document.documentElement;
-    for (const [key, val] of Object.entries(surfaceVars)) {
-      root.style.setProperty(key, String(val));
-    }
-  }, [surfaceVars]);
-  useEffect(() => {
+    if (viewMode !== 'bar') return;
     desktopBridge.setAutoHideFullscreen(state.settings.autoHideFullscreen);
     desktopBridge.setAutoHideBrowser(state.settings.autoHideBrowser);
-  }, [state.settings.autoHideFullscreen, state.settings.autoHideBrowser]);
+  }, [viewMode, state.settings.autoHideFullscreen, state.settings.autoHideBrowser]);
 
   useEffect(() => {
+    if (viewMode !== 'bar') return;
     desktopBridge.setBarPosition(bar.position || 'top-center');
-  }, [bar.position]);
+  }, [viewMode, bar.position]);
 
-  // Focus Electron window when expanded so clicking anywhere outside fires OS blur reliably
   useEffect(() => {
-    if (!isDesktop) return;
+    if (!isDesktop || viewMode !== 'bar') return;
     if (expanded || firingReminder) {
       desktopBridge.setInteractive(true);
       desktopBridge.focusWindow();
     } else if (!radialOpen && !hudOpen) {
       desktopBridge.setInteractive(false);
     }
-  }, [isDesktop, expanded, firingReminder, radialOpen, hudOpen]);
+  }, [isDesktop, viewMode, expanded, firingReminder, radialOpen, hudOpen]);
 
-  // Sync Electron bounds for full-screen overlays
   useEffect(() => {
-    if (!isDesktop) return;
+    if (!isDesktop || viewMode !== 'bar') return;
     const fullscreenNeeded = radialOpen || hudOpen || Boolean(firingReminder?.fullscreen);
     desktopBridge.setOverlayMode(fullscreenNeeded ? 'fullscreen' : 'bar');
     if (fullscreenNeeded) desktopBridge.setInteractive(true);
-  }, [isDesktop, radialOpen, hudOpen, firingReminder]);
+  }, [isDesktop, viewMode, radialOpen, hudOpen, firingReminder]);
 
-  // Reminder alarm watcher (every 2 seconds)
+  // Reminder alarm watcher (runs in bar mode or standalone web)
   useEffect(() => {
+    if (viewMode === 'onboarding') return;
     const id = window.setInterval(() => {
       if (firingReminder) return;
       const nowMs = Date.now();
@@ -335,11 +432,11 @@ export function App() {
       }
     }, 2000);
     return () => window.clearInterval(id);
-  }, [assistantName, firingReminder, state.reminders]);
+  }, [assistantName, firingReminder, state.reminders, viewMode]);
 
-  // Clipboard YouTube / Instagram link watcher (Desktop only)
+  // Clipboard YouTube / Instagram watcher (bar mode on Desktop)
   useEffect(() => {
-    if (!isDesktop || !state.settings.clipboardMediaWatch) return;
+    if (!isDesktop || viewMode !== 'bar' || !state.settings.clipboardMediaWatch) return;
     const mediaRe =
       /^https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/|instagram\.com\/(?:reel|p)\/)[^\s]+/i;
     const id = window.setInterval(() => {
@@ -359,9 +456,9 @@ export function App() {
       });
     }, 3500);
     return () => window.clearInterval(id);
-  }, [isDesktop, showFeedback, state.settings.clipboardMediaWatch]);
+  }, [isDesktop, viewMode, showFeedback, state.settings.clipboardMediaWatch]);
 
-  // Clock tick & viewport resize tracking
+  // Clock tick & viewport resize
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 10_000);
     const onResize = () => setViewportWidth(window.innerWidth);
@@ -381,15 +478,17 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (viewMode === 'onboarding') return;
     void refreshTelemetry();
     const id = window.setInterval(() => {
       if (!document.hidden) void refreshTelemetry();
     }, 2200);
     return () => window.clearInterval(id);
-  }, [refreshTelemetry]);
+  }, [refreshTelemetry, viewMode]);
 
-  // Weather fetch
+  // Weather & Market Quotes
   useEffect(() => {
+    if (viewMode === 'onboarding') return;
     let cancelled = false;
     void fetchWeatherForCity(state.settings.city).then((res) => {
       if (!cancelled && res) setWeather(res);
@@ -397,10 +496,10 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [state.settings.city]);
+  }, [state.settings.city, viewMode]);
 
-  // Market quotes fetch (USD / EUR / BTC)
   useEffect(() => {
+    if (viewMode === 'onboarding') return;
     let cancelled = false;
     const load = () => {
       void fetchQuotes().then((res) => {
@@ -413,7 +512,7 @@ export function App() {
       cancelled = true;
       window.clearInterval(id);
     };
-  }, []);
+  }, [viewMode]);
 
   // Active countdown timer
   useEffect(() => {
@@ -434,7 +533,6 @@ export function App() {
     return () => window.clearInterval(id);
   }, [activeTimer?.running, assistantName, awardXp, flashMood, showFeedback]);
 
-  // Recording duration tick
   useEffect(() => {
     if (!recording) return;
     const id = window.setInterval(() => setRecordingSeconds((s) => s + 1), 1000);
@@ -460,7 +558,7 @@ export function App() {
     [flashMood, showFeedback]
   );
 
-  // Add task helper (mirrors to Todoist when token is configured)
+  // Tasks & Todoist
   const handleAddTask = useCallback(
     (title: string, time?: string) => {
       const clean = title.trim();
@@ -486,7 +584,6 @@ export function App() {
     [awardXp, state.settings.todoistToken]
   );
 
-  // Toggle task helper
   const handleToggleTask = useCallback(
     (id: string) => {
       let gained = false;
@@ -506,7 +603,6 @@ export function App() {
     [awardXp, flashMood]
   );
 
-  // Todoist sync helper
   const handleSyncTodoist = useCallback(async () => {
     const token = state.settings.todoistToken.trim();
     if (!token) {
@@ -516,10 +612,10 @@ export function App() {
     try {
       const remote = await fetchTodoistTasks(token);
       setState((prev) => {
-        const existingTodoistIds = new Set(
+        const existingIds = new Set(
           prev.tasks.map((t) => t.todoistId).filter(Boolean) as string[]
         );
-        const fresh = remote.filter((r) => !r.todoistId || !existingTodoistIds.has(r.todoistId));
+        const fresh = remote.filter((r) => !r.todoistId || !existingIds.has(r.todoistId));
         return { ...prev, tasks: [...fresh, ...prev.tasks] };
       });
       showFeedback(`${remote.length} tarefa(s) sincronizada(s) do Todoist.`, { tag: 'Todoist' });
@@ -532,7 +628,7 @@ export function App() {
     }
   }, [flashMood, showFeedback, state.settings.todoistToken]);
 
-  // Command execution
+  // Execute agent command
   const executePrompt = useCallback(
     async (rawText: string) => {
       const trimmed = rawText.trim();
@@ -623,9 +719,7 @@ export function App() {
         };
       });
 
-      if (result.xpGain) {
-        awardXp(result.xpGain);
-      }
+      if (result.xpGain) awardXp(result.xpGain);
 
       if (result.effects?.startTimer) {
         setActiveTimer({
@@ -659,17 +753,12 @@ export function App() {
       if (result.effects?.openHud) {
         setHudOpen(true);
       } else if (result.effects?.openSettings) {
-        setCustomizeOpen(false);
-        setSettingsOpen(true);
+        setActiveSection('settings');
       } else if (result.effects?.openTab) {
-        setSettingsOpen(false);
-        setCustomizeOpen(false);
-        setActiveTab(result.effects.openTab);
+        setActiveSection(result.effects.openTab);
       } else if (result.whatsappDraft) {
-        setSettingsOpen(false);
-        setCustomizeOpen(false);
-        setActiveTab('chat');
-      } else if (activeTab !== 'chat' && !hudOpen) {
+        setActiveSection('chat');
+      } else if (activeSection !== 'chat' && !hudOpen) {
         const isLongReply = result.reply.length > 130;
         showFeedback(result.reply, {
           tag: result.actionTag,
@@ -691,7 +780,7 @@ export function App() {
       }
     },
     [
-      activeTab,
+      activeSection,
       awardXp,
       flashMood,
       handleToggleGameMode,
@@ -711,7 +800,6 @@ export function App() {
     ]
   );
 
-  // Run custom routine directly
   const handleRunRoutine = useCallback(
     (routine: CustomRoutine) => {
       void executePrompt(routine.triggerPhrase);
@@ -725,6 +813,7 @@ export function App() {
       stopVoiceRef.current?.();
       stopVoiceRef.current = null;
       setListening(false);
+      setMicLevel(0);
       setMood('idle');
       return;
     }
@@ -739,10 +828,7 @@ export function App() {
     setListening(true);
     setMicLevel(0);
     setMood('listening');
-    showFeedback('Ouvindo... fale agora (clique no mic para enviar).', {
-      tag: 'Voz',
-      durationMs: 14000,
-    });
+    showFeedback('Ouvindo... fale agora.', { tag: 'Voz', durationMs: 14000 });
 
     stopVoiceRef.current = startVoiceCapture({
       deviceId: state.settings.micDeviceId || undefined,
@@ -757,7 +843,7 @@ export function App() {
         setListening(false);
         setMicLevel(0);
         setMood('thinking');
-        showFeedback('Transcrevendo sua fala...', { tag: 'Voz', durationMs: 10000 });
+        showFeedback('Transcrevendo...', { tag: 'Voz', durationMs: 10000 });
       },
       onFinal: (finalText) => {
         setListening(false);
@@ -773,13 +859,11 @@ export function App() {
         setMood('idle');
         if (err === 'aborted') return;
         if (err === 'no-speech') {
-          showFeedback('Não ouvi nenhuma fala. Tente falar um pouco mais alto.', { tag: 'Voz' });
+          showFeedback('Não ouvi nenhuma fala.', { tag: 'Voz' });
         } else if (err === 'not-allowed') {
-          showFeedback('Microfone bloqueado nas permissões de privacidade do Windows.', {
-            tag: 'Voz',
-          });
+          showFeedback('Microfone bloqueado no Windows.', { tag: 'Voz' });
         } else if (err === 'no-mic-device') {
-          showFeedback('Nenhum microfone conectado ou ativo encontrado no PC.', { tag: 'Voz' });
+          showFeedback('Nenhum microfone conectado.', { tag: 'Voz' });
         } else {
           showFeedback(err || 'Falha ao capturar microfone.', { tag: 'Voz' });
         }
@@ -801,9 +885,11 @@ export function App() {
     state.settings.micDeviceId,
   ]);
 
-  // Continuous wake word ("Ei, Novva ..." / "Nova ...") with phonetic PT-BR matching
+  // Continuous phonetic PT-BR wake word (only in bar mode to avoid duplicate listeners)
   useEffect(() => {
-    if (!state.settings.wakeWordEnabled || listening || !isVoiceSupported()) return;
+    if (viewMode !== 'bar' || !state.settings.wakeWordEnabled || listening || !isVoiceSupported()) {
+      return;
+    }
     let cancelled = false;
     let stopFn: (() => void) | null = null;
     let restartTimer: number | null = null;
@@ -817,10 +903,7 @@ export function App() {
 
     const baseName = normalize(assistantName || 'novva').replace(/[^a-z0-9]/g, '') || 'nova';
     const aliases = Array.from(
-      new Set([
-        baseName,
-        ...(baseName === 'nova' ? ['novva', 'nova', 'noba', 'novo'] : []),
-      ])
+      new Set([baseName, ...(baseName === 'nova' ? ['novva', 'nova', 'noba', 'novo'] : [])])
     ).map((a) => a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
 
     const wakeRe = new RegExp(
@@ -837,10 +920,8 @@ export function App() {
         sttBaseUrl: state.settings.ai.openaiBaseUrl || undefined,
         onFinal: (transcript) => {
           const norm = normalize(transcript);
-          const match = norm.match(wakeRe);
-          if (!match) return;
+          if (!norm.match(wakeRe)) return;
 
-          // Extract command preserving original Portuguese accents/case
           const rawTail = transcript
             .replace(
               new RegExp(
@@ -862,10 +943,7 @@ export function App() {
             showFeedback(rawTail, { tag: assistantName, durationMs: 3500 });
             void executePrompt(rawTail);
           } else {
-            // User called "Ei, Novva" alone — open active real-time listening for the command!
-            window.setTimeout(() => {
-              toggleVoice();
-            }, 140);
+            window.setTimeout(() => toggleVoice(), 140);
           }
         },
         onEnd: () => {
@@ -881,6 +959,7 @@ export function App() {
       stopFn?.();
     };
   }, [
+    viewMode,
     assistantName,
     flashMood,
     state.settings.ai.openaiApiKey,
@@ -935,7 +1014,7 @@ export function App() {
             streams.push(micStream);
             tracks.push(...micStream.getAudioTracks());
           } catch {
-            // Proceed without mic
+            // proceed without mic
           }
         }
 
@@ -980,19 +1059,20 @@ export function App() {
         recorder.start(500);
         setRecording(true);
         setRecordingSeconds(0);
-        if (opts.hideBar) setExpanded(false);
+        if (opts.hideBar && viewMode === 'bar') setExpanded(false);
         showFeedback('Gravando tela...', { tag: 'REC' });
       } catch {
         showFeedback('Gravação cancelada.');
       }
     },
-    [assistantName, isDesktop, showFeedback]
+    [assistantName, isDesktop, showFeedback, viewMode]
   );
 
-  // Global & view shortcuts
+  // Global shortcuts
   useEffect(() => {
+    if (viewMode === 'onboarding') return;
     const unsubscribe = desktopBridge.onShortcut((action) => {
-      if (action === 'toggle-bar') {
+      if (action === 'toggle-bar' && viewMode === 'bar') {
         setHudOpen(false);
         setRadialOpen(false);
         setExpanded((v) => {
@@ -1015,21 +1095,16 @@ export function App() {
       } else if (action === 'open-settings') {
         setHudOpen(false);
         setRadialOpen(false);
-        setCustomizeOpen(false);
         setExpanded(true);
-        setSettingsOpen(true);
-      } else if (action === 'window-blur') {
+        setActiveSection('settings');
+      } else if (action === 'window-blur' && viewMode === 'bar') {
         if (!hudOpen && !radialOpen && !document.querySelector('[role="alertdialog"]')) {
-          setSettingsOpen(false);
-          setCustomizeOpen(false);
           setExpanded(false);
           desktopBridge.setInteractive(false);
         }
       } else if (action === 'open-translate') {
         setExpanded(true);
-        setSettingsOpen(false);
-        setCustomizeOpen(false);
-        setActiveTab('studio');
+        setActiveSection('studio');
         void desktopBridge.getClipboard().then((clip) => {
           if (clip.trim()) setTranslateSeed(clip.trim());
         });
@@ -1037,18 +1112,14 @@ export function App() {
     });
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && expanded && !hudOpen && !radialOpen) {
-        if (customizeOpen) setCustomizeOpen(false);
-        else if (settingsOpen) setSettingsOpen(false);
-        else setExpanded(false);
+      if (e.key === 'Escape' && viewMode === 'bar' && expanded && !hudOpen && !radialOpen) {
+        setExpanded(false);
       }
-      if (e.altKey && expanded && !hudOpen && !radialOpen) {
+      if (e.altKey && (viewMode === 'window' || expanded) && !hudOpen && !radialOpen) {
         const idx = Number(e.key) - 1;
-        if (idx >= 0 && idx < NAV_OPTIONS.length) {
+        if (idx >= 0 && idx < SIDEBAR_ITEMS.length) {
           e.preventDefault();
-          setSettingsOpen(false);
-          setCustomizeOpen(false);
-          setActiveTab(NAV_OPTIONS[idx].id);
+          setActiveSection(SIDEBAR_ITEMS[idx].id);
         }
       }
     };
@@ -1057,9 +1128,8 @@ export function App() {
       unsubscribe();
       window.removeEventListener('keydown', onKey);
     };
-  }, [customizeOpen, expanded, hudOpen, radialOpen, settingsOpen, showFeedback]);
+  }, [expanded, hudOpen, radialOpen, showFeedback, viewMode]);
 
-  // Radial menu action handler
   const handleRadialAction = useCallback(
     async (action: RadialActionId) => {
       if (action === 'terminal') {
@@ -1067,9 +1137,7 @@ export function App() {
         showFeedback(res.message);
       } else if (action === 'translate') {
         setExpanded(true);
-        setSettingsOpen(false);
-        setCustomizeOpen(false);
-        setActiveTab('studio');
+        setActiveSection('studio');
         const clip = await desktopBridge.getClipboard();
         if (clip.trim()) setTranslateSeed(clip.trim());
       } else if (action === 'pomodoro') {
@@ -1090,9 +1158,7 @@ export function App() {
         setHudOpen(true);
       } else if (action === 'clean-temp') {
         setExpanded(true);
-        setSettingsOpen(false);
-        setCustomizeOpen(false);
-        setActiveTab('system');
+        setActiveSection('system');
       }
     },
     [showFeedback]
@@ -1114,7 +1180,26 @@ export function App() {
     [showFeedback]
   );
 
-  // Hover-to-open handlers
+  const handleOpenFullWindow = () => {
+    if (isDesktop) {
+      setExpanded(false);
+      desktopBridge.openAppWindow(activeSection);
+    } else {
+      setWindowSplash(true);
+      setViewMode('window');
+    }
+  };
+
+  const handleReturnToIsland = () => {
+    if (isDesktop) {
+      desktopBridge.windowControl('to-island');
+    } else {
+      setViewMode('bar');
+      setExpanded(true);
+    }
+  };
+
+  // Hover-to-open handlers (bar mode)
   const handleShellMouseEnter = () => {
     desktopBridge.setInteractive(true);
     if (hoverCloseTimerRef.current) {
@@ -1137,8 +1222,6 @@ export function App() {
       if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
         hoverCloseTimerRef.current = window.setTimeout(() => {
           setExpanded(false);
-          setSettingsOpen(false);
-          setCustomizeOpen(false);
           desktopBridge.setInteractive(false);
         }, 420);
         return;
@@ -1156,17 +1239,687 @@ export function App() {
     return found?.content || null;
   }, [state.messages]);
 
-  // Dynamic Bar Customization Metrics
+  const currentMeta =
+    SIDEBAR_ITEMS.find((i) => i.id === activeSection) || SIDEBAR_ITEMS[0];
+
+  const handlePromptSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const val = prompt.trim();
+    if (!val) return;
+    setPrompt('');
+    void executePrompt(val);
+  };
+
+  // Shared active stage renderer (used identically in both Dynamic Island AND Full App Window)
+  const renderActiveStage = () => {
+    if (activeSection === 'customize') {
+      return (
+        <CustomizeView
+          accent={accent}
+          settings={state.settings}
+          xp={state.xp}
+          onUpdate={(next) => setState((prev) => ({ ...prev, settings: next }))}
+          onStatusFeedback={(m) => showFeedback(m, { tag: 'Estilo' })}
+        />
+      );
+    }
+    if (activeSection === 'settings') {
+      return (
+        <SettingsView
+          accent={accent}
+          settings={state.settings}
+          webhooks={state.webhooks}
+          updateState={updateState}
+          onAddWebhook={(item) =>
+            setState((prev) => ({
+              ...prev,
+              webhooks: [{ ...item, id: `wh-${Date.now()}` }, ...prev.webhooks],
+            }))
+          }
+          onDeleteWebhook={(id) =>
+            setState((prev) => ({
+              ...prev,
+              webhooks: prev.webhooks.filter((w) => w.id !== id),
+            }))
+          }
+          onCheckUpdates={async () => {
+            const res = await desktopBridge.checkForUpdates(state.settings.updateSource);
+            setUpdateState(res);
+            if (res.message) showFeedback(res.message, { tag: 'Update' });
+          }}
+          onPickLocalUpdate={async () => {
+            const res = await desktopBridge.pickLocalUpdate();
+            setUpdateState(res);
+            if (res.message) showFeedback(res.message, { tag: 'Update' });
+          }}
+          onDownloadUpdate={async () => {
+            const res = await desktopBridge.downloadUpdate();
+            setUpdateState(res);
+          }}
+          onInstallUpdate={() => {
+            void desktopBridge.installUpdate();
+          }}
+          onUpdate={(next) => setState((prev) => ({ ...prev, settings: next }))}
+          onStatusFeedback={(m) => showFeedback(m, { tag: 'Ajustes' })}
+        />
+      );
+    }
+    if (activeSection === 'now' && bar.layout === 'columns') {
+      return (
+        <ColumnsView
+          accent={accent}
+          clockText={clockText}
+          telemetry={telemetry}
+          weather={weather}
+          quotes={quotes}
+          tasks={state.tasks}
+          routines={state.routines}
+          whatsappPins={state.whatsappPins}
+          privacyBlur={state.settings.privacyBlur}
+          onAddTask={(title) => handleAddTask(title)}
+          onToggleTask={handleToggleTask}
+          onMediaAction={(action) => {
+            void desktopBridge.mediaControl(action);
+            showFeedback('Comando de mídia enviado.', { tag: 'Mídia' });
+          }}
+          onRunMorning={() => void executePrompt('bom dia')}
+          onRunRoutine={handleRunRoutine}
+          onSwitchClassic={() =>
+            setState((prev) => ({
+              ...prev,
+              settings: {
+                ...prev.settings,
+                bar: { ...prev.settings.bar, layout: 'classic' },
+              },
+            }))
+          }
+        />
+      );
+    }
+    if (activeSection === 'now') {
+      return (
+        <NowView
+          accent={accent}
+          clockText={clockText}
+          dateText={dateText}
+          telemetry={telemetry}
+          weather={weather}
+          quotes={quotes}
+          tasks={state.tasks}
+          habits={state.habits}
+          activeTimer={activeTimer}
+          privacyBlur={state.settings.privacyBlur}
+          onRunRoutine={() => void executePrompt('bom dia')}
+          onIncrementHabit={(id) => {
+            setState((prev) => ({
+              ...prev,
+              habits: prev.habits.map((h) =>
+                h.id === id ? { ...h, current: h.current >= h.target ? 0 : h.current + 1 } : h
+              ),
+            }));
+            awardXp(5);
+          }}
+          onToggleTask={handleToggleTask}
+          onStartPomodoro={() => {
+            setActiveTimer({
+              label: 'Foco 25m',
+              totalSeconds: 1500,
+              remainingSeconds: 1500,
+              running: true,
+            });
+            showFeedback('Foco 25m iniciado.', { tag: 'Timer' });
+          }}
+          onMediaAction={(action) => {
+            void desktopBridge.mediaControl(action);
+            showFeedback('Comando de mídia enviado.', { tag: 'Mídia' });
+          }}
+          onLaunchApp={async (appId) => {
+            const res = await desktopBridge.openTarget(appId);
+            showFeedback(res.message);
+          }}
+          onNavigate={(tab) => setActiveSection(tab)}
+        />
+      );
+    }
+    if (activeSection === 'chat') {
+      return (
+        <ChatView
+          accent={accent}
+          messages={state.messages}
+          streamingReply={streamingReply}
+          memories={state.memories}
+          privacyBlur={state.settings.privacyBlur}
+          onQuickPrompt={(p) => void executePrompt(p)}
+          onConfirmWhatsApp={(id, draft) => void handleConfirmWhatsApp(id, draft)}
+          onDeleteMemory={(id) =>
+            setState((prev) => ({
+              ...prev,
+              memories: prev.memories.filter((m) => m.id !== id),
+            }))
+          }
+          onAddMemoryPrompt={() => {
+            setPrompt('Lembra que ');
+            promptInputRef.current?.focus();
+          }}
+          onClearChat={() => setState((prev) => ({ ...prev, messages: [] }))}
+        />
+      );
+    }
+    if (activeSection === 'system') {
+      return (
+        <SystemView
+          accent={accent}
+          telemetry={telemetry}
+          cpuHistory={cpuHistory}
+          ramHistory={ramHistory}
+          gameModeActive={state.settings.gameModeActive}
+          onToggleGameMode={(active) => void handleToggleGameMode(active)}
+          onRefresh={() => void refreshTelemetry()}
+          onStatusFeedback={(m) => showFeedback(m, { tag: 'Sistema' })}
+        />
+      );
+    }
+    if (activeSection === 'workspace') {
+      return (
+        <WorkspaceView
+          accent={accent}
+          tasks={state.tasks}
+          reminders={state.reminders}
+          notes={state.notes}
+          macros={state.macros}
+          phrases={state.phrases}
+          routines={state.routines}
+          whatsappPins={state.whatsappPins}
+          todoistConfigured={Boolean(state.settings.todoistToken.trim())}
+          activeTimer={activeTimer}
+          privacyBlur={state.settings.privacyBlur}
+          onAddTask={handleAddTask}
+          onToggleTask={handleToggleTask}
+          onDeleteTask={(id) =>
+            setState((prev) => ({
+              ...prev,
+              tasks: prev.tasks.filter((t) => t.id !== id),
+            }))
+          }
+          onAddReminder={(item) =>
+            setState((prev) => ({
+              ...prev,
+              reminders: [{ ...item, id: `rem-${Date.now()}`, done: false }, ...prev.reminders],
+            }))
+          }
+          onDeleteReminder={(id) =>
+            setState((prev) => ({
+              ...prev,
+              reminders: prev.reminders.filter((r) => r.id !== id),
+            }))
+          }
+          onSyncTodoist={() => void handleSyncTodoist()}
+          onAddNote={(text) =>
+            setState((prev) => ({
+              ...prev,
+              notes: [{ id: `note-${Date.now()}`, text, createdAt: Date.now() }, ...prev.notes],
+            }))
+          }
+          onDeleteNote={(id) =>
+            setState((prev) => ({
+              ...prev,
+              notes: prev.notes.filter((n) => n.id !== id),
+            }))
+          }
+          onAddMacro={(macro) =>
+            setState((prev) => ({
+              ...prev,
+              macros: [{ ...macro, id: `mac-${Date.now()}` }, ...prev.macros],
+            }))
+          }
+          onDeleteMacro={(id) =>
+            setState((prev) => ({
+              ...prev,
+              macros: prev.macros.filter((m) => m.id !== id),
+            }))
+          }
+          onAddPhrase={(phrase) =>
+            setState((prev) => ({
+              ...prev,
+              phrases: [{ ...phrase, id: `phr-${Date.now()}` }, ...prev.phrases],
+            }))
+          }
+          onDeletePhrase={(id) =>
+            setState((prev) => ({
+              ...prev,
+              phrases: prev.phrases.filter((p) => p.id !== id),
+            }))
+          }
+          onAddRoutine={(routine) =>
+            setState((prev) => ({
+              ...prev,
+              routines: [{ ...routine, id: `rt-${Date.now()}` }, ...prev.routines],
+            }))
+          }
+          onDeleteRoutine={(id) =>
+            setState((prev) => ({
+              ...prev,
+              routines: prev.routines.filter((r) => r.id !== id),
+            }))
+          }
+          onRunRoutine={handleRunRoutine}
+          onAddWhatsAppPin={(item) =>
+            setState((prev) => ({
+              ...prev,
+              whatsappPins: [{ ...item, id: `wp-${Date.now()}` }, ...prev.whatsappPins],
+            }))
+          }
+          onDeleteWhatsAppPin={(id) =>
+            setState((prev) => ({
+              ...prev,
+              whatsappPins: prev.whatsappPins.filter((p) => p.id !== id),
+            }))
+          }
+          onStartTimer={(label, seconds) => {
+            setActiveTimer({
+              label,
+              totalSeconds: seconds,
+              remainingSeconds: seconds,
+              running: true,
+            });
+            showFeedback(`${label} iniciado.`, { tag: 'Timer' });
+          }}
+          onToggleTimerRunning={() =>
+            setActiveTimer((curr) => (curr ? { ...curr, running: !curr.running } : null))
+          }
+          onClearTimer={() => setActiveTimer(null)}
+          onStatusFeedback={(m) => showFeedback(m)}
+        />
+      );
+    }
+    return (
+      <StudioView
+        accent={accent}
+        translateSeed={translateSeed}
+        downloadSeed={downloadSeed}
+        cliSeed={cliSeed}
+        recording={recording}
+        recordingSeconds={recordingSeconds}
+        snakeBest={state.snakeBest}
+        reflexBestMs={state.reflexBestMs}
+        onSnakeBest={(score) =>
+          setState((prev) => ({
+            ...prev,
+            snakeBest: Math.max(prev.snakeBest || 0, score),
+          }))
+        }
+        onReflexBest={(ms) =>
+          setState((prev) => ({
+            ...prev,
+            reflexBestMs: prev.reflexBestMs === null ? ms : Math.min(prev.reflexBestMs, ms),
+          }))
+        }
+        onStartRecording={(opts) => void handleStartRecording(opts)}
+        onStopRecording={handleStopRecording}
+        onStatusFeedback={(m) => showFeedback(m, { tag: 'Estúdio' })}
+      />
+    );
+  };
+
+  /* ==================== MODE 1: ONBOARDING & PERMISSIONS WINDOW ==================== */
+  if (viewMode === 'onboarding') {
+    return (
+      <MotionConfig reducedMotion="user">
+        <Tooltip.Provider delayDuration={320} skipDelayDuration={0}>
+          <OnboardingWindow
+            accent={accent}
+            settings={state.settings}
+            onUpdateSettings={(next) => setState((prev) => ({ ...prev, settings: next }))}
+            onComplete={(openFullWindow) => {
+              if (isDesktop) {
+                desktopBridge.completeOnboarding(openFullWindow);
+              } else {
+                setViewMode(openFullWindow ? 'window' : 'bar');
+              }
+            }}
+          />
+        </Tooltip.Provider>
+      </MotionConfig>
+    );
+  }
+
+  /* ==================== MODE 2: FULL DESKTOP WINDOW VERSION ==================== */
+  if (viewMode === 'window') {
+    return (
+      <MotionConfig reducedMotion="user">
+        <Tooltip.Provider delayDuration={320} skipDelayDuration={0}>
+          <div className="relative flex h-dvh w-full flex-col overflow-hidden surface-bezel ink-1">
+            <AnimatePresence>
+              {windowSplash && (
+                <NovvaSplashLoader
+                  accent={accent}
+                  mascot={mascot}
+                  assistantName={assistantName}
+                  caption="Abrindo espaço de trabalho..."
+                />
+              )}
+            </AnimatePresence>
+
+            {/* Custom Frameless Draggable Window Titlebar */}
+            <header className="novva-drag flex h-11 shrink-0 items-center justify-between border-b border-hairline bg-[#050508] px-4">
+              <div className="flex items-center gap-2.5">
+                <NovvaMascot mood={mood} config={mascot} size={22} />
+                <span className="font-display text-sm font-extrabold ink-1">{assistantName}</span>
+                {telemetry && (
+                  <span className="hidden rounded-full border border-hairline surface-inset px-2 py-0.5 font-mono text-[10px] ink-3 tabular-nums sm:inline">
+                    CPU {telemetry.cpu}% · RAM {telemetry.ramUsedGB}G
+                  </span>
+                )}
+                <span className="font-mono text-xs ink-2 tabular-nums">{clockText}</span>
+              </div>
+
+              <div className="novva-no-drag flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleReturnToIsland}
+                  className={cn(
+                    'novva-press inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold',
+                    accent.border,
+                    accent.bgSoft,
+                    accent.text
+                  )}
+                >
+                  <Sparkles className="size-3" />
+                  Ir para a Ilha
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    isDesktop ? desktopBridge.openOnboarding() : setViewMode('onboarding')
+                  }
+                  aria-label="Permissões de microfone e câmera"
+                  className="novva-press flex size-7 items-center justify-center rounded-lg border border-hairline surface-inset ink-3 hover-ink-1"
+                >
+                  <ShieldCheck className="size-3.5" />
+                </button>
+                {isDesktop && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => desktopBridge.windowControl('minimize')}
+                      aria-label="Minimizar"
+                      className="novva-press flex size-7 items-center justify-center rounded-lg ink-3 hover-ink-1"
+                    >
+                      <Minus className="size-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => desktopBridge.windowControl('maximize')}
+                      aria-label="Maximizar"
+                      className="novva-press flex size-7 items-center justify-center rounded-lg ink-3 hover-ink-1"
+                    >
+                      <Maximize2 className="size-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => desktopBridge.windowControl('close')}
+                      aria-label="Fechar janela"
+                      className="novva-press flex size-7 items-center justify-center rounded-lg ink-3 hover:bg-rose-500/20 hover:text-rose-400"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  </>
+                )}
+              </div>
+            </header>
+
+            {/* Floating feedback toast inside Full Window */}
+            <div className="pointer-events-none fixed inset-x-0 top-13 z-40 flex justify-center px-3">
+              <AnimatePresence>
+                {inlineBanner && (
+                  <motion.div
+                    key={inlineBanner.text}
+                    initial={{ opacity: 0, y: -8, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.96 }}
+                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                    className="pointer-events-auto flex max-w-lg items-center gap-2 rounded-full border border-hairline-strong surface-raised px-3.5 py-1.5 text-xs shadow-2xl"
+                  >
+                    <span className={cn('size-2 shrink-0 rounded-full', accent.dot)} />
+                    {inlineBanner.tag && (
+                      <span className={cn('font-mono text-[10px] font-semibold', accent.text)}>
+                        {inlineBanner.tag}
+                      </span>
+                    )}
+                    <span className="truncate font-medium ink-1">{inlineBanner.text}</span>
+                    <button
+                      type="button"
+                      onClick={() => setInlineBanner(null)}
+                      aria-label="Fechar aviso"
+                      className="ink-3 hover-ink-1"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            {/* Spacious Kobi Night-Desk Full App Body */}
+            <div className="grid min-h-0 flex-1 grid-cols-[224px_1fr]">
+              {/* Left Sidebar */}
+              <aside className="flex min-h-0 flex-col justify-between border-r border-hairline bg-[#080910] p-4">
+                <div className="space-y-4">
+                  {/* Hero Living Mascot Card */}
+                  <div className="flex items-center gap-3 rounded-2xl border border-hairline surface-panel p-3">
+                    <div className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-[#050508]">
+                      <NovvaMascot mood={mood} config={mascot} size={38} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-display text-sm font-extrabold ink-1">
+                        {assistantName}
+                      </div>
+                      <div className="font-mono text-[10px] ink-3">
+                        {MASCOT_MOOD_LABELS[mood]}
+                      </div>
+                      <div className="mt-1.5 flex items-center gap-1.5">
+                        <span className={cn('font-mono text-[10px] font-bold tabular-nums', accent.text)}>
+                          Nv {level}
+                        </span>
+                        <div className="h-1 flex-1 overflow-hidden rounded-full bg-track">
+                          <div className={cn('h-full rounded-full', accent.dot)} style={{ width: `${levelPct}%` }} />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Vertical Navigation */}
+                  <nav className="space-y-1" aria-label="Navegação principal">
+                    {SIDEBAR_ITEMS.map((item) => {
+                      const Icon = item.icon;
+                      const active = activeSection === item.id;
+                      const badge =
+                        item.id === 'workspace' && openTasksCount + activeRemindersCount > 0
+                          ? openTasksCount + activeRemindersCount
+                          : null;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setActiveSection(item.id)}
+                          className={cn(
+                            'novva-press focus-ring relative flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold',
+                            active ? cn(accent.bgSoft, accent.text) : 'ink-2 hover:bg-white/5 hover-ink-1'
+                          )}
+                        >
+                          <Icon className="size-4 shrink-0" />
+                          <span className="flex-1 truncate">{item.label}</span>
+                          {badge !== null && (
+                            <span className="rounded-full bg-track px-1.5 py-0.5 font-mono text-[10px] ink-1 tabular-nums">
+                              {badge}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </nav>
+                </div>
+
+                {/* Bottom Quick Controls */}
+                <div className="flex items-center justify-between gap-1 border-t border-hairline pt-3">
+                  <IconAction
+                    size="xs"
+                    label="Borrão (Alt+Shift+B)"
+                    onClick={() =>
+                      setState((prev) => ({
+                        ...prev,
+                        settings: { ...prev.settings, privacyBlur: !prev.settings.privacyBlur },
+                      }))
+                    }
+                    active={state.settings.privacyBlur}
+                    accent={accent}
+                  >
+                    {state.settings.privacyBlur ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                  </IconAction>
+                  <IconAction
+                    size="xs"
+                    label="Menu radial (Alt+Q)"
+                    onClick={() => setRadialOpen(true)}
+                    accent={accent}
+                  >
+                    <Compass className="size-3.5" />
+                  </IconAction>
+                  <IconAction
+                    size="xs"
+                    label="Modo foco (Alt+J)"
+                    onClick={() => setHudOpen(true)}
+                    accent={accent}
+                  >
+                    <Maximize2 className="size-3.5" />
+                  </IconAction>
+                </div>
+              </aside>
+
+              {/* Main Full Canvas */}
+              <main className="flex min-h-0 flex-col p-6">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <h1 className="font-display text-2xl font-extrabold ink-1">
+                      {currentMeta.label}
+                    </h1>
+                    <p className="text-xs ink-3">{currentMeta.subtitle}</p>
+                  </div>
+
+                  {/* Signature Kobi Pill Ask Bar */}
+                  <form
+                    onSubmit={handlePromptSubmit}
+                    className="focus-within-ring flex w-full max-w-md items-center gap-2 rounded-full border border-hairline surface-inset py-1 pl-4 pr-1.5"
+                  >
+                    <input
+                      ref={promptInputRef}
+                      type="text"
+                      value={prompt}
+                      onChange={(e) => setPrompt(e.target.value)}
+                      placeholder={`Pergunte ou mande um comando ao ${assistantName}...`}
+                      className="min-w-0 flex-1 bg-transparent text-xs ink-1 placeholder:opacity-50 focus:outline-none"
+                    />
+                    {listening && (
+                      <span className="inline-flex h-4 items-end gap-0.5 px-1">
+                        {[0.55, 1, 0.7].map((mult, idx) => (
+                          <span
+                            key={idx}
+                            className={cn('w-0.5 rounded-full transition-[height] duration-75', accent.dot)}
+                            style={{ height: `${Math.max(3, Math.round(3 + micLevel * 12 * mult))}px` }}
+                          />
+                        ))}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={toggleVoice}
+                      aria-label={listening ? 'Parar escuta' : 'Falar comando'}
+                      className={cn(
+                        'novva-press flex size-8 shrink-0 items-center justify-center rounded-full',
+                        accent.bgSolid
+                      )}
+                    >
+                      {listening ? <MicOff className="size-3.5" /> : <Mic className="size-3.5" />}
+                    </button>
+                    {prompt.trim() && (
+                      <button
+                        type="submit"
+                        aria-label="Executar"
+                        className="novva-press flex size-8 shrink-0 items-center justify-center rounded-full control-contrast"
+                      >
+                        <ArrowUp className="size-3.5" />
+                      </button>
+                    )}
+                  </form>
+                </div>
+
+                {/* Fluid View Stage */}
+                <div className="mt-5 min-h-0 flex-1 rounded-2xl border border-hairline surface-panel/50 p-4">
+                  <motion.div
+                    key={activeSection}
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                    className="h-full"
+                  >
+                    {renderActiveStage()}
+                  </motion.div>
+                </div>
+              </main>
+            </div>
+
+            {/* Full-screen overlays */}
+            <AnimatePresence>
+              {radialOpen && (
+                <RadialMenu
+                  accent={accent}
+                  clockText={clockText}
+                  onSelect={(a) => void handleRadialAction(a)}
+                  onClose={() => setRadialOpen(false)}
+                />
+              )}
+            </AnimatePresence>
+            <AnimatePresence>
+              {hudOpen && (
+                <FocusHud
+                  accent={accent}
+                  mood={mood}
+                  mascotConfig={mascot}
+                  assistantName={assistantName}
+                  clockText={clockText}
+                  dateText={dateText}
+                  telemetry={telemetry}
+                  weather={weather}
+                  quotes={quotes}
+                  tasks={state.tasks}
+                  activeTimer={activeTimer}
+                  lastReply={lastAssistantReply}
+                  listening={listening}
+                  privacyBlur={state.settings.privacyBlur}
+                  onToggleVoice={toggleVoice}
+                  onSubmitPrompt={(p) => void executePrompt(p)}
+                  onClose={() => setHudOpen(false)}
+                />
+              )}
+            </AnimatePresence>
+          </div>
+        </Tooltip.Provider>
+      </MotionConfig>
+    );
+  }
+
+  /* ==================== MODE 3: REDESIGNED KOBI-STYLE TOP DYNAMIC ISLAND ==================== */
   const shape = bar.shape;
   const isNotchShape = shape === 'notch';
   const isCapsuleShape = shape === 'capsule';
-  const expandedWidth = Math.max(360, Math.min(viewportWidth - 36, bar.expandedWidth));
+  const expandedWidth = Math.max(480, Math.min(viewportWidth - 32, bar.expandedWidth));
   const baseCollapsed = Math.max(
     180,
     Math.min(viewportWidth - 36, isCapsuleShape ? Math.min(bar.collapsedWidth, 240) : bar.collapsedWidth)
   );
   const collapsedWidth =
-    recording || activeTimer ? Math.min(viewportWidth - 36, baseCollapsed + 56) : baseCollapsed;
+    recording || activeTimer || listening
+      ? Math.min(viewportWidth - 36, baseCollapsed + 56)
+      : baseCollapsed;
 
   const collapsedRadius = Math.min(bar.borderRadius, 20);
   const shellRadius = isNotchShape
@@ -1186,22 +1939,6 @@ export function App() {
     return parts.join(' · ');
   }, [bar.showCpu, bar.showRam, isCapsuleShape, telemetry]);
 
-  const activeStageKey = customizeOpen
-    ? 'customize'
-    : settingsOpen
-      ? 'settings'
-      : activeTab === 'now' && bar.layout === 'columns'
-        ? 'columns'
-        : activeTab;
-
-  const handlePromptSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const val = prompt.trim();
-    if (!val) return;
-    setPrompt('');
-    void executePrompt(val);
-  };
-
   const alignClass =
     bar.position === 'top-left'
       ? 'items-start pl-2'
@@ -1217,23 +1954,19 @@ export function App() {
           className={cn(
             'relative flex h-dvh w-full flex-col',
             alignClass,
-            isDesktop ? 'bg-transparent' : bar.surface === 'light' ? 'bg-[#e5e7eb]' : 'bg-[#050506]'
+            isDesktop ? 'bg-transparent' : bar.surface === 'light' ? 'bg-[#e5e7eb]' : 'bg-[#080912]'
           )}
         >
           {/* Click-outside backdrop in browser preview */}
           {!isDesktop && expanded && !hudOpen && !radialOpen && (
             <div
               className="fixed inset-0 z-10"
-              onClick={() => {
-                setSettingsOpen(false);
-                setCustomizeOpen(false);
-                setExpanded(false);
-              }}
+              onClick={() => setExpanded(false)}
               aria-hidden="true"
             />
           )}
 
-          {/* Top-docked Instrument Shell */}
+          {/* Top-docked Kobi Dynamic Island Shell */}
           <div
             style={{ paddingTop: topPadding }}
             className="relative z-20 flex items-start justify-center"
@@ -1255,19 +1988,14 @@ export function App() {
                       initial={{ opacity: 0, y: -8, scale: 0.96 }}
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       exit={{ opacity: 0, y: -6, scale: 0.96 }}
-                      transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
                       role="status"
                       aria-live="polite"
-                      className="pointer-events-auto flex max-w-[min(92vw,520px)] items-center gap-2 rounded-full border border-hairline-strong surface-raised px-3 py-1 text-xs shadow-xl"
+                      className="pointer-events-auto flex max-w-[min(92vw,520px)] items-center gap-2 rounded-full border border-hairline-strong surface-raised px-3.5 py-1 text-xs shadow-2xl"
                     >
                       <span className={cn('size-1.5 shrink-0 rounded-full', accent.dot)} />
                       {inlineBanner.tag && (
-                        <span
-                          className={cn(
-                            'shrink-0 font-mono text-[10px] font-medium',
-                            accent.text
-                          )}
-                        >
+                        <span className={cn('shrink-0 font-mono text-[10px] font-semibold', accent.text)}>
                           {inlineBanner.tag}
                         </span>
                       )}
@@ -1278,13 +2006,11 @@ export function App() {
                           onClick={() => {
                             const url = inlineBanner.downloadUrl!;
                             setDownloadSeed(url);
-                            setSettingsOpen(false);
-                            setCustomizeOpen(false);
-                            setActiveTab('studio');
+                            setActiveSection('studio');
                             setExpanded(true);
                             setInlineBanner(null);
                           }}
-                          className={cn('shrink-0 text-[11px] font-semibold', accent.text)}
+                          className={cn('shrink-0 text-[11px] font-bold', accent.text)}
                         >
                           Baixar
                         </button>
@@ -1293,12 +2019,10 @@ export function App() {
                         <button
                           type="button"
                           onClick={() => {
-                            setSettingsOpen(false);
-                            setCustomizeOpen(false);
-                            setActiveTab('chat');
+                            setActiveSection('chat');
                             setInlineBanner(null);
                           }}
-                          className={cn('shrink-0 text-[11px] font-medium', accent.text)}
+                          className={cn('shrink-0 text-[11px] font-semibold', accent.text)}
                         >
                           Abrir
                         </button>
@@ -1320,119 +2044,88 @@ export function App() {
                 initial={false}
                 animate={{ borderRadius: shellRadius }}
                 transition={SHELL_SPRING}
-                style={{ opacity: bar.opacity / 100 }}
+                style={{
+                  opacity: bar.opacity / 100,
+                  boxShadow: expanded
+                    ? `0 22px 60px rgba(0, 0, 0, 0.65), 0 0 0 1px var(--novva-hairline-strong)`
+                    : `0 8px 28px rgba(0, 0, 0, 0.50), 0 0 16px color-mix(in srgb, ${accent.hex} 18%, transparent)`,
+                }}
                 aria-label={assistantName}
                 className={cn(
-                  'w-full overflow-hidden border border-hairline-strong surface-bezel shadow-2xl',
+                  'w-full overflow-hidden border border-hairline-strong surface-bezel',
                   isNotchShape && bar.topOffset === 0 && 'border-t-0',
                   bar.surface === 'glass' && 'backdrop-blur-md'
                 )}
               >
-                {/* Compact / Header Bar */}
-                <div
-                  style={{ height: expanded ? 48 : bar.collapsedHeight }}
-                  className={cn(
-                    'flex items-center justify-between gap-2 px-3.5 transition-colors duration-150',
-                    expanded && 'border-b border-hairline'
-                  )}
-                >
-                  {/* Brand / Mascot / Collapse trigger + Live activity badge */}
-                  <div className="flex min-w-0 items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (expanded) {
-                          setSettingsOpen(false);
-                          setCustomizeOpen(false);
-                        }
-                        setExpanded((v) => !v);
-                      }}
-                      className="focus-ring flex shrink-0 items-center gap-2 rounded-lg px-1 py-0.5 text-left"
-                      aria-expanded={expanded}
-                      aria-label={expanded ? `Recolher ${assistantName}` : `Expandir ${assistantName}`}
-                    >
-                      {(expanded || bar.showMascot) && (
-                        <NovvaMascot
-                          mood={mood}
-                          config={mascot}
-                          size={expanded ? 24 : Math.max(20, Math.min(28, bar.collapsedHeight - 14))}
-                        />
-                      )}
-                      {(expanded || bar.showBrand) && (
-                        <span className="text-xs font-semibold ink-1">{assistantName}</span>
-                      )}
-                      {!expanded && !bar.showMascot && !bar.showBrand && (
-                        <span className={cn('size-2 rounded-full', accent.dot)} />
-                      )}
-                    </button>
-
-                    {recording && (
+                {/* COMPACT PILL ROW (visible when collapsed) */}
+                {!expanded && (
+                  <div
+                    style={{ height: bar.collapsedHeight }}
+                    className="flex items-center justify-between gap-2 px-3.5"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
                       <button
                         type="button"
-                        onClick={handleStopRecording}
-                        aria-label="Parar gravação"
-                        className="novva-press inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-500/20 px-2 py-0.5 font-mono text-[11px] font-medium text-rose-300 tabular-nums"
+                        onClick={() => setExpanded(true)}
+                        className="focus-ring flex shrink-0 items-center gap-2 rounded-lg px-1 py-0.5 text-left"
+                        aria-expanded={false}
+                        aria-label={`Expandir ${assistantName}`}
                       >
-                        <Square className="size-2.5 fill-current" />
-                        {formatTimerShort(recordingSeconds)}
-                      </button>
-                    )}
-
-                    {activeTimer && !recording && (
-                      <span
-                        className={cn(
-                          'shrink-0 rounded-full px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums',
-                          accent.bgSoft,
-                          accent.text
-                        )}
-                      >
-                        {formatTimerShort(activeTimer.remainingSeconds)}
-                      </span>
-                    )}
-
-                    {listening && (
-                      <span
-                        aria-label="Captando áudio"
-                        className="inline-flex h-4 shrink-0 items-end gap-0.5 px-1"
-                      >
-                        {[0.55, 1, 0.7].map((mult, idx) => (
-                          <span
-                            key={idx}
-                            className={cn('w-0.5 rounded-full transition-[height] duration-75', accent.dot)}
-                            style={{
-                              height: `${Math.max(3, Math.round(3 + micLevel * 12 * mult))}px`,
-                            }}
+                        {bar.showMascot && (
+                          <NovvaMascot
+                            mood={mood}
+                            config={mascot}
+                            size={Math.max(20, Math.min(28, bar.collapsedHeight - 13))}
                           />
-                        ))}
-                      </span>
-                    )}
-                  </div>
+                        )}
+                        {bar.showBrand && (
+                          <span className="font-display text-xs font-bold ink-1">{assistantName}</span>
+                        )}
+                        {!bar.showMascot && !bar.showBrand && (
+                          <span className={cn('size-2 rounded-full', accent.dot)} />
+                        )}
+                      </button>
 
-                  {/* Expanded center navigation */}
-                  {expanded && (
-                    <motion.nav
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      transition={{ duration: 0.16, ease: 'easeOut' }}
-                      className="hidden sm:block"
-                      aria-label="Seções"
-                    >
-                      <SegmentedControl<TabId>
-                        layoutGroupId="novva-primary-nav"
-                        size="xs"
-                        value={activeTab}
-                        onChange={(tab) => {
-                          setSettingsOpen(false);
-                          setCustomizeOpen(false);
-                          setActiveTab(tab);
-                        }}
-                        options={NAV_OPTIONS}
-                      />
-                    </motion.nav>
-                  )}
+                      {recording && (
+                        <button
+                          type="button"
+                          onClick={handleStopRecording}
+                          aria-label="Parar gravação"
+                          className="novva-press inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-500/20 px-2 py-0.5 font-mono text-[11px] font-medium text-rose-300 tabular-nums"
+                        >
+                          <Square className="size-2.5 fill-current" />
+                          {formatTimerShort(recordingSeconds)}
+                        </button>
+                      )}
 
-                  {/* Right controls */}
-                  {!expanded ? (
+                      {activeTimer && !recording && (
+                        <span
+                          className={cn(
+                            'shrink-0 rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums',
+                            accent.bgSoft,
+                            accent.text
+                          )}
+                        >
+                          {formatTimerShort(activeTimer.remainingSeconds)}
+                        </span>
+                      )}
+
+                      {listening && (
+                        <span
+                          aria-label="Captando áudio"
+                          className="inline-flex h-4 shrink-0 items-end gap-0.5 px-1"
+                        >
+                          {[0.55, 1, 0.7].map((mult, idx) => (
+                            <span
+                              key={idx}
+                              className={cn('w-0.5 rounded-full transition-[height] duration-75', accent.dot)}
+                              style={{ height: `${Math.max(3, Math.round(3 + micLevel * 12 * mult))}px` }}
+                            />
+                          ))}
+                        </span>
+                      )}
+                    </div>
+
                     <div className="flex shrink-0 items-center gap-2">
                       {collapsedMetrics && (
                         <span className="hidden font-mono text-[11px] ink-3 tabular-nums sm:inline">
@@ -1445,7 +2138,7 @@ export function App() {
                         </span>
                       )}
                       {bar.showClock && (
-                        <span className="font-mono text-xs font-medium ink-1 tabular-nums">
+                        <span className="font-mono text-xs font-semibold ink-1 tabular-nums">
                           {clockText}
                         </span>
                       )}
@@ -1457,478 +2150,218 @@ export function App() {
                           active={listening}
                           accent={accent}
                         >
-                          {listening ? (
-                            <MicOff className="size-3.5" />
-                          ) : (
-                            <Mic className="size-3.5" />
-                          )}
+                          {listening ? <MicOff className="size-3.5" /> : <Mic className="size-3.5" />}
                         </IconAction>
                       )}
                     </div>
-                  ) : (
-                    <div className="flex shrink-0 items-center gap-1">
-                      <IconAction
-                        size="xs"
-                        label="Borrão (Alt+Shift+B)"
-                        onClick={() =>
-                          setState((prev) => ({
-                            ...prev,
-                            settings: {
-                              ...prev.settings,
-                              privacyBlur: !prev.settings.privacyBlur,
-                            },
-                          }))
-                        }
-                        active={state.settings.privacyBlur}
-                        accent={accent}
-                      >
-                        {state.settings.privacyBlur ? (
-                          <EyeOff className="size-3.5" />
-                        ) : (
-                          <Eye className="size-3.5" />
-                        )}
-                      </IconAction>
-                      <IconAction
-                        size="xs"
-                        label="Menu radial (Alt+Q)"
-                        onClick={() => setRadialOpen(true)}
-                        accent={accent}
-                      >
-                        <Compass className="size-3.5" />
-                      </IconAction>
-                      <IconAction
-                        size="xs"
-                        label="Modo foco (Alt+J)"
-                        onClick={() => setHudOpen(true)}
-                        accent={accent}
-                      >
-                        <Maximize2 className="size-3.5" />
-                      </IconAction>
-                      <IconAction
-                        size="xs"
-                        label="Personalizar mascote e barra"
-                        onClick={() => {
-                          setSettingsOpen(false);
-                          setCustomizeOpen((v) => !v);
-                        }}
-                        active={customizeOpen}
-                        accent={accent}
-                      >
-                        <Palette className="size-3.5" />
-                      </IconAction>
-                      <IconAction
-                        size="xs"
-                        label="Ajustes"
-                        onClick={() => {
-                          setCustomizeOpen(false);
-                          setSettingsOpen((v) => !v);
-                        }}
-                        active={settingsOpen}
-                        accent={accent}
-                      >
-                        <Settings className="size-3.5" />
-                      </IconAction>
-                    </div>
-                  )}
-                </div>
+                  </div>
+                )}
 
-                {/* Synchronized height body — fixed inner width prevents text re-wrapping or squashing */}
+                {/* EXPANDED KOBI-STYLE 2-ZONE NOTCH BODY (Sidebar + Main Stage) */}
                 <motion.div
                   initial={false}
-                  animate={{ height: expanded ? 392 : 0, opacity: expanded ? 1 : 0 }}
+                  animate={{ height: expanded ? 446 : 0, opacity: expanded ? 1 : 0 }}
                   transition={SHELL_SPRING}
                   aria-hidden={!expanded}
                   className={cn('overflow-hidden', !expanded && 'pointer-events-none')}
                 >
-                  <div style={{ width: expandedWidth }} className="mx-auto p-3.5">
-                    {/* Mobile nav row */}
-                    <div className="mb-3 overflow-x-auto sm:hidden">
-                      <SegmentedControl<TabId>
-                        layoutGroupId="novva-mobile-nav"
-                        size="xs"
-                        value={activeTab}
-                        onChange={(tab) => {
-                          setSettingsOpen(false);
-                          setCustomizeOpen(false);
-                          setActiveTab(tab);
-                        }}
-                        options={NAV_OPTIONS}
-                      />
-                    </div>
+                  <div
+                    style={{ width: expandedWidth, height: 446 }}
+                    className="grid grid-cols-[164px_1fr] gap-0"
+                  >
+                    {/* LEFT KOBI SIDEBAR INSIDE NOTCH */}
+                    <aside className="flex min-h-0 flex-col justify-between border-r border-hairline bg-black/25 p-3">
+                      <div>
+                        {/* Living Mascot + Name + XP Level */}
+                        <button
+                          type="button"
+                          onClick={() => setExpanded(false)}
+                          aria-label={`Recolher ${assistantName}`}
+                          className="focus-ring flex w-full items-center gap-2.5 rounded-xl p-1 text-left hover:bg-white/5"
+                        >
+                          <NovvaMascot mood={mood} config={mascot} size={34} />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-display text-sm font-extrabold ink-1">
+                              {assistantName}
+                            </div>
+                            <div className="mt-0.5 flex items-center gap-1.5">
+                              <span className={cn('font-mono text-[10px] font-bold tabular-nums', accent.text)}>
+                                Nv {level}
+                              </span>
+                              <div className="h-1 flex-1 overflow-hidden rounded-full bg-track">
+                                <div
+                                  className={cn('h-full rounded-full', accent.dot)}
+                                  style={{ width: `${levelPct}%` }}
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        </button>
 
-                    {/* Unified inset command bar */}
-                    <form
-                      onSubmit={handlePromptSubmit}
-                      className="flex items-center gap-1.5 rounded-[10px] border border-hairline surface-inset px-2 py-1 focus-within:border-hairline-strong"
-                    >
-                      <button
-                        type="button"
-                        onClick={toggleVoice}
-                        aria-label={listening ? 'Parar escuta' : 'Falar comando'}
-                        className={cn(
-                          'novva-press flex size-7 shrink-0 items-center justify-center rounded-lg',
-                          listening ? accent.bgSolid : 'ink-3 hover-ink-1'
-                        )}
-                      >
-                        {listening ? <MicOff className="size-3.5" /> : <Mic className="size-3.5" />}
-                      </button>
+                        {/* Vertical Nav */}
+                        <nav className="mt-3 space-y-0.5" aria-label="Seções do Novva">
+                          {SIDEBAR_ITEMS.map((item) => {
+                            const Icon = item.icon;
+                            const active = activeSection === item.id;
+                            const badge =
+                              item.id === 'workspace' && openTasksCount + activeRemindersCount > 0
+                                ? openTasksCount + activeRemindersCount
+                                : null;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => setActiveSection(item.id)}
+                                className={cn(
+                                  'novva-press focus-ring flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-semibold',
+                                  active
+                                    ? cn(accent.bgSoft, accent.text)
+                                    : 'ink-2 hover:bg-white/5 hover-ink-1'
+                                )}
+                              >
+                                <Icon className="size-3.5 shrink-0" />
+                                <span className="flex-1 truncate">{item.label}</span>
+                                {badge !== null && (
+                                  <span className="rounded-full bg-track px-1.5 py-0.5 font-mono text-[10px] ink-1 tabular-nums">
+                                    {badge}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </nav>
+                      </div>
 
-                      <input
-                        ref={promptInputRef}
-                        type="text"
-                        value={prompt}
-                        onChange={(e) => setPrompt(e.target.value)}
-                        placeholder="Comando, rotina ou pergunta..."
-                        className="min-w-0 flex-1 bg-transparent px-1 py-1 text-xs ink-1 placeholder:text-zinc-500 focus:outline-none"
-                      />
-
-                      <button
-                        type="submit"
-                        aria-label="Executar"
-                        disabled={!prompt.trim()}
-                        className={cn(
-                          'novva-press flex size-7 shrink-0 items-center justify-center rounded-lg disabled:opacity-30',
-                          accent.bgSolid
-                        )}
-                      >
-                        <ArrowUp className="size-3.5" />
-                      </button>
-                    </form>
-
-                    {/* Active view stage — uniform height prevents vertical jumping between tabs */}
-                    <div className="mt-3.5 h-[312px]">
-                      <motion.div
-                        key={activeStageKey}
-                        initial={{ opacity: 0, y: 4 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.13, ease: [0.23, 1, 0.32, 1] }}
-                        className="h-full"
-                      >
-                        {customizeOpen ? (
-                          <CustomizeView
-                            accent={accent}
-                            settings={state.settings}
-                            xp={state.xp}
-                            onUpdate={(next) =>
-                              setState((prev) => ({ ...prev, settings: next }))
-                            }
-                            onStatusFeedback={(m) => showFeedback(m, { tag: 'Estilo' })}
-                          />
-                        ) : settingsOpen ? (
-                          <SettingsView
-                            accent={accent}
-                            settings={state.settings}
-                            webhooks={state.webhooks}
-                            updateState={updateState}
-                            onAddWebhook={(item) =>
-                              setState((prev) => ({
-                                ...prev,
-                                webhooks: [
-                                  { ...item, id: `wh-${Date.now()}` },
-                                  ...prev.webhooks,
-                                ],
-                              }))
-                            }
-                            onDeleteWebhook={(id) =>
-                              setState((prev) => ({
-                                ...prev,
-                                webhooks: prev.webhooks.filter((w) => w.id !== id),
-                              }))
-                            }
-                            onCheckUpdates={async () => {
-                              const res = await desktopBridge.checkForUpdates(
-                                state.settings.updateSource
-                              );
-                              setUpdateState(res);
-                              if (res.message) showFeedback(res.message, { tag: 'Update' });
-                            }}
-                            onPickLocalUpdate={async () => {
-                              const res = await desktopBridge.pickLocalUpdate();
-                              setUpdateState(res);
-                              if (res.message) showFeedback(res.message, { tag: 'Update' });
-                            }}
-                            onDownloadUpdate={async () => {
-                              const res = await desktopBridge.downloadUpdate();
-                              setUpdateState(res);
-                            }}
-                            onInstallUpdate={() => {
-                              void desktopBridge.installUpdate();
-                            }}
-                            onUpdate={(next) =>
-                              setState((prev) => ({ ...prev, settings: next }))
-                            }
-                            onStatusFeedback={(m) => showFeedback(m, { tag: 'Ajustes' })}
-                          />
-                        ) : activeTab === 'now' && bar.layout === 'columns' ? (
-                          <ColumnsView
-                            accent={accent}
-                            clockText={clockText}
-                            telemetry={telemetry}
-                            weather={weather}
-                            quotes={quotes}
-                            tasks={state.tasks}
-                            routines={state.routines}
-                            whatsappPins={state.whatsappPins}
-                            privacyBlur={state.settings.privacyBlur}
-                            onAddTask={(title) => handleAddTask(title)}
-                            onToggleTask={handleToggleTask}
-                            onMediaAction={(action) => {
-                              void desktopBridge.mediaControl(action);
-                              showFeedback('Comando de mídia enviado.', { tag: 'Mídia' });
-                            }}
-                            onRunMorning={() => void executePrompt('bom dia')}
-                            onRunRoutine={handleRunRoutine}
-                            onSwitchClassic={() =>
+                      {/* Bottom Expand-to-Window + Quick Controls */}
+                      <div className="space-y-1.5 border-t border-hairline pt-2.5">
+                        <button
+                          type="button"
+                          onClick={handleOpenFullWindow}
+                          className="novva-press focus-ring flex w-full items-center justify-center gap-1.5 rounded-xl border border-hairline surface-panel px-2.5 py-1.5 text-[11px] font-semibold ink-1 hover:border-hairline-strong"
+                        >
+                          <AppWindow className={cn('size-3.5', accent.text)} />
+                          Abrir em janela
+                        </button>
+                        <div className="flex items-center justify-between gap-1">
+                          <IconAction
+                            size="xs"
+                            label="Borrão (Alt+Shift+B)"
+                            onClick={() =>
                               setState((prev) => ({
                                 ...prev,
                                 settings: {
                                   ...prev.settings,
-                                  bar: { ...prev.settings.bar, layout: 'classic' },
+                                  privacyBlur: !prev.settings.privacyBlur,
                                 },
                               }))
                             }
-                          />
-                        ) : activeTab === 'now' ? (
-                          <NowView
+                            active={state.settings.privacyBlur}
                             accent={accent}
-                            clockText={clockText}
-                            dateText={dateText}
-                            telemetry={telemetry}
-                            weather={weather}
-                            quotes={quotes}
-                            tasks={state.tasks}
-                            habits={state.habits}
-                            activeTimer={activeTimer}
-                            privacyBlur={state.settings.privacyBlur}
-                            onRunRoutine={() => void executePrompt('bom dia')}
-                            onIncrementHabit={(id) => {
-                              setState((prev) => ({
-                                ...prev,
-                                habits: prev.habits.map((h) =>
-                                  h.id === id
-                                    ? { ...h, current: h.current >= h.target ? 0 : h.current + 1 }
-                                    : h
-                                ),
-                              }));
-                              awardXp(5);
-                            }}
-                            onToggleTask={handleToggleTask}
-                            onStartPomodoro={() => {
-                              setActiveTimer({
-                                label: 'Foco 25m',
-                                totalSeconds: 1500,
-                                remainingSeconds: 1500,
-                                running: true,
-                              });
-                              showFeedback('Foco 25m iniciado.', { tag: 'Timer' });
-                            }}
-                            onMediaAction={(action) => {
-                              void desktopBridge.mediaControl(action);
-                              showFeedback('Comando de mídia enviado.', { tag: 'Mídia' });
-                            }}
-                            onLaunchApp={async (appId) => {
-                              const res = await desktopBridge.openTarget(appId);
-                              showFeedback(res.message);
-                            }}
-                            onNavigate={(tab) => setActiveTab(tab)}
-                          />
-                        ) : activeTab === 'chat' ? (
-                          <ChatView
+                          >
+                            {state.settings.privacyBlur ? (
+                              <EyeOff className="size-3" />
+                            ) : (
+                              <Eye className="size-3" />
+                            )}
+                          </IconAction>
+                          <IconAction
+                            size="xs"
+                            label="Menu radial (Alt+Q)"
+                            onClick={() => setRadialOpen(true)}
                             accent={accent}
-                            messages={state.messages}
-                            streamingReply={streamingReply}
-                            memories={state.memories}
-                            privacyBlur={state.settings.privacyBlur}
-                            onQuickPrompt={(p) => void executePrompt(p)}
-                            onConfirmWhatsApp={(id, draft) =>
-                              void handleConfirmWhatsApp(id, draft)
-                            }
-                            onDeleteMemory={(id) =>
-                              setState((prev) => ({
-                                ...prev,
-                                memories: prev.memories.filter((m) => m.id !== id),
-                              }))
-                            }
-                            onAddMemoryPrompt={() => {
-                              setPrompt('Lembra que ');
-                              promptInputRef.current?.focus();
-                            }}
-                            onClearChat={() =>
-                              setState((prev) => ({ ...prev, messages: [] }))
-                            }
-                          />
-                        ) : activeTab === 'system' ? (
-                          <SystemView
+                          >
+                            <Compass className="size-3" />
+                          </IconAction>
+                          <IconAction
+                            size="xs"
+                            label="Modo foco (Alt+J)"
+                            onClick={() => setHudOpen(true)}
                             accent={accent}
-                            telemetry={telemetry}
-                            cpuHistory={cpuHistory}
-                            ramHistory={ramHistory}
-                            gameModeActive={state.settings.gameModeActive}
-                            onToggleGameMode={(active) => void handleToggleGameMode(active)}
-                            onRefresh={() => void refreshTelemetry()}
-                            onStatusFeedback={(m) => showFeedback(m, { tag: 'Sistema' })}
-                          />
-                        ) : activeTab === 'workspace' ? (
-                          <WorkspaceView
+                          >
+                            <Maximize2 className="size-3" />
+                          </IconAction>
+                          <IconAction
+                            size="xs"
+                            label="Recolher ilha"
+                            onClick={() => setExpanded(false)}
                             accent={accent}
-                            tasks={state.tasks}
-                            reminders={state.reminders}
-                            notes={state.notes}
-                            macros={state.macros}
-                            phrases={state.phrases}
-                            routines={state.routines}
-                            whatsappPins={state.whatsappPins}
-                            todoistConfigured={Boolean(state.settings.todoistToken.trim())}
-                            activeTimer={activeTimer}
-                            privacyBlur={state.settings.privacyBlur}
-                            onAddTask={handleAddTask}
-                            onToggleTask={handleToggleTask}
-                            onDeleteTask={(id) =>
-                              setState((prev) => ({
-                                ...prev,
-                                tasks: prev.tasks.filter((t) => t.id !== id),
-                              }))
-                            }
-                            onAddReminder={(item) =>
-                              setState((prev) => ({
-                                ...prev,
-                                reminders: [
-                                  { ...item, id: `rem-${Date.now()}`, done: false },
-                                  ...prev.reminders,
-                                ],
-                              }))
-                            }
-                            onDeleteReminder={(id) =>
-                              setState((prev) => ({
-                                ...prev,
-                                reminders: prev.reminders.filter((r) => r.id !== id),
-                              }))
-                            }
-                            onSyncTodoist={() => void handleSyncTodoist()}
-                            onAddNote={(text) =>
-                              setState((prev) => ({
-                                ...prev,
-                                notes: [
-                                  { id: `note-${Date.now()}`, text, createdAt: Date.now() },
-                                  ...prev.notes,
-                                ],
-                              }))
-                            }
-                            onDeleteNote={(id) =>
-                              setState((prev) => ({
-                                ...prev,
-                                notes: prev.notes.filter((n) => n.id !== id),
-                              }))
-                            }
-                            onAddMacro={(macro) =>
-                              setState((prev) => ({
-                                ...prev,
-                                macros: [
-                                  { ...macro, id: `mac-${Date.now()}` },
-                                  ...prev.macros,
-                                ],
-                              }))
-                            }
-                            onDeleteMacro={(id) =>
-                              setState((prev) => ({
-                                ...prev,
-                                macros: prev.macros.filter((m) => m.id !== id),
-                              }))
-                            }
-                            onAddPhrase={(phrase) =>
-                              setState((prev) => ({
-                                ...prev,
-                                phrases: [
-                                  { ...phrase, id: `phr-${Date.now()}` },
-                                  ...prev.phrases,
-                                ],
-                              }))
-                            }
-                            onDeletePhrase={(id) =>
-                              setState((prev) => ({
-                                ...prev,
-                                phrases: prev.phrases.filter((p) => p.id !== id),
-                              }))
-                            }
-                            onAddRoutine={(routine) =>
-                              setState((prev) => ({
-                                ...prev,
-                                routines: [
-                                  { ...routine, id: `rt-${Date.now()}` },
-                                  ...prev.routines,
-                                ],
-                              }))
-                            }
-                            onDeleteRoutine={(id) =>
-                              setState((prev) => ({
-                                ...prev,
-                                routines: prev.routines.filter((r) => r.id !== id),
-                              }))
-                            }
-                            onRunRoutine={handleRunRoutine}
-                            onAddWhatsAppPin={(item) =>
-                              setState((prev) => ({
-                                ...prev,
-                                whatsappPins: [
-                                  { ...item, id: `wp-${Date.now()}` },
-                                  ...prev.whatsappPins,
-                                ],
-                              }))
-                            }
-                            onDeleteWhatsAppPin={(id) =>
-                              setState((prev) => ({
-                                ...prev,
-                                whatsappPins: prev.whatsappPins.filter((p) => p.id !== id),
-                              }))
-                            }
-                            onStartTimer={(label, seconds) => {
-                              setActiveTimer({
-                                label,
-                                totalSeconds: seconds,
-                                remainingSeconds: seconds,
-                                running: true,
-                              });
-                              showFeedback(`${label} iniciado.`, { tag: 'Timer' });
-                            }}
-                            onToggleTimerRunning={() =>
-                              setActiveTimer((curr) =>
-                                curr ? { ...curr, running: !curr.running } : null
-                              )
-                            }
-                            onClearTimer={() => setActiveTimer(null)}
-                            onStatusFeedback={(m) => showFeedback(m)}
+                          >
+                            <ChevronUp className="size-3" />
+                          </IconAction>
+                        </div>
+                      </div>
+                    </aside>
+
+                    {/* RIGHT MAIN CONTENT STAGE */}
+                    <div className="flex min-w-0 flex-col p-3.5">
+                      {/* Stage Title + Pill Ask Bar */}
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <h2 className="truncate font-display text-lg font-extrabold leading-tight ink-1">
+                            {currentMeta.label}
+                          </h2>
+                          <p className="truncate text-[11px] ink-3">{currentMeta.subtitle}</p>
+                        </div>
+
+                        {/* Signature Kobi Rounded Ask Pill */}
+                        <form
+                          onSubmit={handlePromptSubmit}
+                          className="focus-within-ring flex w-[310px] shrink-0 items-center gap-1.5 rounded-full border border-hairline surface-inset py-1 pl-3.5 pr-1"
+                        >
+                          <input
+                            ref={promptInputRef}
+                            type="text"
+                            value={prompt}
+                            onChange={(e) => setPrompt(e.target.value)}
+                            placeholder="Fale ou digite um comando..."
+                            className="min-w-0 flex-1 bg-transparent text-xs ink-1 placeholder:opacity-50 focus:outline-none"
                           />
-                        ) : (
-                          <StudioView
-                            accent={accent}
-                            translateSeed={translateSeed}
-                            downloadSeed={downloadSeed}
-                            cliSeed={cliSeed}
-                            recording={recording}
-                            recordingSeconds={recordingSeconds}
-                            snakeBest={state.snakeBest}
-                            reflexBestMs={state.reflexBestMs}
-                            onSnakeBest={(score) =>
-                              setState((prev) => ({
-                                ...prev,
-                                snakeBest: Math.max(prev.snakeBest || 0, score),
-                              }))
-                            }
-                            onReflexBest={(ms) =>
-                              setState((prev) => ({
-                                ...prev,
-                                reflexBestMs:
-                                  prev.reflexBestMs === null
-                                    ? ms
-                                    : Math.min(prev.reflexBestMs, ms),
-                              }))
-                            }
-                            onStartRecording={(opts) => void handleStartRecording(opts)}
-                            onStopRecording={handleStopRecording}
-                            onStatusFeedback={(m) => showFeedback(m, { tag: 'Estúdio' })}
-                          />
-                        )}
-                      </motion.div>
+                          {listening && (
+                            <span className="inline-flex h-3.5 items-end gap-0.5 px-0.5">
+                              {[0.6, 1, 0.7].map((mult, idx) => (
+                                <span
+                                  key={idx}
+                                  className={cn('w-0.5 rounded-full transition-[height] duration-75', accent.dot)}
+                                  style={{ height: `${Math.max(3, Math.round(3 + micLevel * 11 * mult))}px` }}
+                                />
+                              ))}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={toggleVoice}
+                            aria-label={listening ? 'Parar escuta' : 'Falar comando'}
+                            className={cn(
+                              'novva-press flex size-7 shrink-0 items-center justify-center rounded-full',
+                              accent.bgSolid
+                            )}
+                          >
+                            {listening ? <MicOff className="size-3.5" /> : <Mic className="size-3.5" />}
+                          </button>
+                          {prompt.trim() && (
+                            <button
+                              type="submit"
+                              aria-label="Executar"
+                              className="novva-press flex size-7 shrink-0 items-center justify-center rounded-full control-contrast"
+                            >
+                              <ArrowUp className="size-3.5" />
+                            </button>
+                          )}
+                        </form>
+                      </div>
+
+                      {/* Uniform height view stage */}
+                      <div className="mt-3 min-h-0 flex-1">
+                        <motion.div
+                          key={activeSection}
+                          initial={{ opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                          className="h-full"
+                        >
+                          {renderActiveStage()}
+                        </motion.div>
+                      </div>
                     </div>
                   </div>
                 </motion.div>
@@ -1936,14 +2369,14 @@ export function App() {
             </motion.div>
           </div>
 
-          {/* Quiet shortcut reference in browser preview only */}
+          {/* Quiet shortcut hint in browser preview only */}
           {!isDesktop && (
             <div className="pointer-events-none fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-10 -translate-x-1/2 font-mono text-[11px] ink-4">
               Alt+Space barra · Alt+Q radial · Alt+J foco · Alt+Shift+B borrão
             </div>
           )}
 
-          {/* Reminder Alert (floating over notch or fullscreen urgent alarm) */}
+          {/* Reminder Alert */}
           <AnimatePresence>
             {firingReminder &&
               (firingReminder.fullscreen ? (

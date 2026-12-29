@@ -10,7 +10,7 @@ export type BarLayoutMode = 'classic' | 'columns';
 
 export type SurfaceTheme = 'obsidian' | 'graphite' | 'glass' | 'midnight' | 'light';
 
-export type AccentPreset = 'emerald' | 'amber' | 'rose' | 'sky' | 'violet' | 'custom';
+export type AccentPreset = 'lime' | 'emerald' | 'amber' | 'rose' | 'sky' | 'violet' | 'custom';
 
 export type AssistantMood =
   | 'idle'
@@ -308,6 +308,8 @@ export interface DesktopOrganizePreview {
 }
 
 export interface NovvaSettings {
+  onboardingDone: boolean;
+  cameraEnabled: boolean;
   userName: string;
   assistantName: string;
   barShape: BarShape;

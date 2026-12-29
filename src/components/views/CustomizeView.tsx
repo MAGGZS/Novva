@@ -425,7 +425,7 @@ export function CustomizeView({
                 </label>
               </div>
               <div className="flex flex-wrap gap-1.5">
-                {(['emerald', 'amber', 'rose', 'sky', 'violet'] as AccentPreset[]).map((key) => {
+                {(['lime', 'emerald', 'sky', 'violet', 'amber', 'rose'] as AccentPreset[]).map((key) => {
                   const tok = ACCENT_TOKENS[key];
                   return (
                     <button

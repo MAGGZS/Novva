@@ -11,6 +11,21 @@ contextBridge.exposeInMainWorld('novvaDesktop', {
   setAutoHideBrowser: (enabled) =>
     ipcRenderer.send('novva:set-autohide-browser', Boolean(enabled)),
   setWindowHidden: (hidden) => ipcRenderer.send('novva:set-window-hidden', Boolean(hidden)),
+  openAppWindow: (initialTab) => ipcRenderer.send('novva:open-app-window', initialTab),
+  openOnboarding: () => ipcRenderer.send('novva:open-onboarding'),
+  completeOnboarding: (openFullWindow) =>
+    ipcRenderer.send('novva:complete-onboarding', Boolean(openFullWindow)),
+  windowControl: (action) => ipcRenderer.send('novva:window-control', action),
+  onStateSynced: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('novva:state-synced', listener);
+    return () => ipcRenderer.removeListener('novva:state-synced', listener);
+  },
+  onNavigateTab: (callback) => {
+    const listener = (_event, tab) => callback(tab);
+    ipcRenderer.on('novva:navigate-tab', listener);
+    return () => ipcRenderer.removeListener('novva:navigate-tab', listener);
+  },
 
   getTelemetry: () => ipcRenderer.invoke('novva:telemetry'),
   killProcess: (pid) => ipcRenderer.invoke('novva:kill-process', pid),
