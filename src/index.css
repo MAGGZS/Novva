@@ -1,0 +1,163 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    /* Typography */
+    --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    /* Precision Hardware Surface Scale (overridden dynamically on :root by active SurfaceTheme) */
+    --novva-bezel: #08080a;
+    --novva-surface: #101013;
+    --novva-raised: #17171c;
+    --novva-inset: #0b0b0e;
+
+    /* Hairline Borders & Tracks */
+    --novva-hairline: rgba(255, 255, 255, 0.07);
+    --novva-hairline-strong: rgba(255, 255, 255, 0.14);
+    --novva-divider: rgba(255, 255, 255, 0.07);
+    --novva-track: rgba(255, 255, 255, 0.11);
+    --novva-ring: rgba(255, 255, 255, 0.34);
+
+    /* High-contrast control pair (auto-inverts in Light theme) */
+    --novva-control-bg: #f4f4f6;
+    --novva-control-fg: #09090b;
+
+    /* Four-tier Ink Hierarchy */
+    --novva-ink-1: #f4f4f6;
+    --novva-ink-2: #b4b4bd;
+    --novva-ink-3: #71717c;
+    --novva-ink-4: #484852;
+
+    /* Motion Curves (Emil Kowalski strong ease-out) */
+    --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-in-out-strong: cubic-bezier(0.77, 0, 0.175, 1);
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans);
+    color: var(--novva-ink-1);
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+
+  /* Quiet theme-aware scrollbars */
+  ::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--novva-hairline-strong);
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--novva-ink-3);
+  }
+}
+
+/* Tactile press feedback — compositor only */
+.novva-press {
+  transition: transform 130ms var(--ease-out-strong), background-color 140ms ease,
+    border-color 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+
+.novva-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Semantic surface & theme-safe helpers */
+.surface-bezel {
+  background-color: var(--novva-bezel);
+}
+
+.surface-panel {
+  background-color: var(--novva-surface);
+}
+
+.surface-raised {
+  background-color: var(--novva-raised);
+}
+
+.surface-inset {
+  background-color: var(--novva-inset);
+}
+
+.bg-track {
+  background-color: var(--novva-track);
+}
+
+.control-contrast {
+  background-color: var(--novva-control-bg);
+  color: var(--novva-control-fg);
+}
+
+.border-hairline {
+  border-color: var(--novva-hairline);
+}
+
+.border-hairline-strong {
+  border-color: var(--novva-hairline-strong);
+}
+
+.divide-hairline > :not(:last-child) {
+  border-color: var(--novva-divider);
+}
+
+.ink-1 {
+  color: var(--novva-ink-1);
+}
+
+.ink-2 {
+  color: var(--novva-ink-2);
+}
+
+.ink-3 {
+  color: var(--novva-ink-3);
+}
+
+.ink-4 {
+  color: var(--novva-ink-4);
+}
+
+.hover-ink-1:hover {
+  color: var(--novva-ink-1);
+}
+
+.focus-ring:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 1.5px var(--novva-ring);
+}
+
+.focus-within-ring:focus-within {
+  box-shadow: 0 0 0 1.5px var(--novva-ring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .novva-press {
+    transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+  }
+  .novva-press:active:not(:disabled) {
+    transform: none;
+  }
+}

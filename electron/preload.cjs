@@ -1,0 +1,77 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('novvaDesktop', {
+  isDesktop: true,
+  setInteractive: (interactive) => ipcRenderer.send('novva:set-interactive', Boolean(interactive)),
+  focusWindow: () => ipcRenderer.send('novva:focus-window'),
+  setOverlayMode: (mode) => ipcRenderer.send('novva:set-overlay-mode', mode),
+  setBarPosition: (position) => ipcRenderer.send('novva:set-bar-position', position),
+  setAutoHideFullscreen: (enabled) =>
+    ipcRenderer.send('novva:set-autohide-fullscreen', Boolean(enabled)),
+  setAutoHideBrowser: (enabled) =>
+    ipcRenderer.send('novva:set-autohide-browser', Boolean(enabled)),
+  setWindowHidden: (hidden) => ipcRenderer.send('novva:set-window-hidden', Boolean(hidden)),
+
+  getTelemetry: () => ipcRenderer.invoke('novva:telemetry'),
+  killProcess: (pid) => ipcRenderer.invoke('novva:kill-process', pid),
+  scanTemp: () => ipcRenderer.invoke('novva:scan-temp'),
+  cleanTemp: () => ipcRenderer.invoke('novva:clean-temp'),
+  openTarget: (target) => ipcRenderer.invoke('novva:open-target', target),
+  mediaControl: (action) => ipcRenderer.invoke('novva:media-control', action),
+
+  getAudioSessions: () => ipcRenderer.invoke('novva:audio-sessions'),
+  setAppVolume: (appName, volumePercent, muted) =>
+    ipcRenderer.invoke('novva:set-app-volume', { appName, volumePercent, muted }),
+
+  getPowerPlan: () => ipcRenderer.invoke('novva:power-plan-get'),
+  setPowerPlan: (plan) => ipcRenderer.invoke('novva:power-plan-set', plan),
+  getWindowsTweaks: () => ipcRenderer.invoke('novva:tweaks-get'),
+  setWindowsTweak: (id, enabled) => ipcRenderer.invoke('novva:tweaks-set', { id, enabled }),
+
+  sendHotkey: (combo) => ipcRenderer.invoke('novva:send-hotkey', combo),
+
+  getCaptureSources: () => ipcRenderer.invoke('novva:capture-sources'),
+  saveRecording: (buffer) => ipcRenderer.invoke('novva:save-recording', buffer),
+  scanDesktop: () => ipcRenderer.invoke('novva:desktop-scan'),
+  organizeDesktop: () => ipcRenderer.invoke('novva:desktop-organize'),
+  undoOrganizeDesktop: () => ipcRenderer.invoke('novva:desktop-undo'),
+  downloadMedia: (url, mode) => ipcRenderer.invoke('novva:download-media', { url, mode }),
+  triggerWebhook: (cfg) => ipcRenderer.invoke('novva:trigger-webhook', cfg),
+  runDeepOptimize: () => ipcRenderer.invoke('novva:deep-optimize'),
+  toggleGameModePro: (active) => ipcRenderer.invoke('novva:game-mode-pro', Boolean(active)),
+  detectCodingClis: () => ipcRenderer.invoke('novva:cli-detect'),
+  runCodingCli: (payload) => ipcRenderer.invoke('novva:cli-run', payload),
+  cancelCodingCli: () => ipcRenderer.invoke('novva:cli-cancel'),
+  onCodingCliEvent: (callback) => {
+    const listener = (_event, ev) => callback(ev);
+    ipcRenderer.on('novva:cli-event', listener);
+    return () => ipcRenderer.removeListener('novva:cli-event', listener);
+  },
+  pickFolder: () => ipcRenderer.invoke('novva:pick-folder'),
+  getSttStatus: () => ipcRenderer.invoke('novva:stt-status'),
+  transcribeAudio: (buffer, opts) =>
+    ipcRenderer.invoke('novva:transcribe-audio', { buffer, opts }),
+  llmPostJson: (url, headers, body) =>
+    ipcRenderer.invoke('novva:llm-post-json', { url, headers, body }),
+  getUpdateState: () => ipcRenderer.invoke('novva:update-state'),
+  checkForUpdates: (source) => ipcRenderer.invoke('novva:update-check', source),
+  pickLocalUpdate: () => ipcRenderer.invoke('novva:update-pick-local'),
+  downloadUpdate: () => ipcRenderer.invoke('novva:update-download'),
+  installUpdate: () => ipcRenderer.invoke('novva:update-install'),
+  onUpdateStatus: (callback) => {
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on('novva:update-status', listener);
+    return () => ipcRenderer.removeListener('novva:update-status', listener);
+  },
+
+  getClipboard: () => ipcRenderer.invoke('novva:clipboard-get'),
+  setClipboard: (text) => ipcRenderer.invoke('novva:clipboard-set', text),
+  notify: (title, body) => ipcRenderer.invoke('novva:notify', { title, body }),
+  readStore: () => ipcRenderer.invoke('novva:store-read'),
+  writeStore: (payload) => ipcRenderer.invoke('novva:store-write', payload),
+  onShortcut: (callback) => {
+    const listener = (_event, action) => callback(action);
+    ipcRenderer.on('novva:shortcut', listener);
+    return () => ipcRenderer.removeListener('novva:shortcut', listener);
+  },
+});
