@@ -78,12 +78,14 @@ def main():
 
             audio = read_wav_float32(wav_path)
             is_interim = bool(req.get("interim"))
+            prompt_hint = req.get("prompt") or "Ei Novva, Nova, bom dia, abrir, lembrete, timer, WhatsApp, Spotify."
             segments, _info = model.transcribe(
                 audio,
                 language=lang,
                 beam_size=1,
                 best_of=1,
                 without_timestamps=True,
+                initial_prompt=prompt_hint,
                 vad_filter=True,
                 vad_parameters={"min_silence_duration_ms": 220 if is_interim else 320},
                 no_speech_threshold=0.65,

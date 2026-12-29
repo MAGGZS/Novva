@@ -801,14 +801,32 @@ export function App() {
     state.settings.micDeviceId,
   ]);
 
-  // Continuous wake word ("Ei, Novva ...")
+  // Continuous wake word ("Ei, Novva ..." / "Nova ...") with phonetic PT-BR matching
   useEffect(() => {
     if (!state.settings.wakeWordEnabled || listening || !isVoiceSupported()) return;
     let cancelled = false;
     let stopFn: (() => void) | null = null;
     let restartTimer: number | null = null;
-    const escapedName = assistantName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const wakeRegex = new RegExp(`(?:ei\\s+${escapedName}|hey\\s+${escapedName}|${escapedName})[,\\s]*(.*)`, 'i');
+
+    const normalize = (s: string) =>
+      s
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/(.)\1+/g, '$1');
+
+    const baseName = normalize(assistantName || 'novva').replace(/[^a-z0-9]/g, '') || 'nova';
+    const aliases = Array.from(
+      new Set([
+        baseName,
+        ...(baseName === 'nova' ? ['novva', 'nova', 'noba', 'novo'] : []),
+      ])
+    ).map((a) => a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+
+    const wakeRe = new RegExp(
+      `(?:^|\\b)(?:(?:ei|hey|oi|ola|fala|e\\s*ai)[,\\s]+)?(?:${aliases.join('|')})\\b[,.!?\\s]*(.*)$`,
+      'i'
+    );
 
     const boot = () => {
       if (cancelled) return;
@@ -818,16 +836,36 @@ export function App() {
         sttApiKey: state.settings.ai.openaiApiKey || undefined,
         sttBaseUrl: state.settings.ai.openaiBaseUrl || undefined,
         onFinal: (transcript) => {
-          const match = transcript.match(wakeRegex);
+          const norm = normalize(transcript);
+          const match = norm.match(wakeRe);
           if (!match) return;
-          const command = (match[1] || '').trim();
+
+          // Extract command preserving original Portuguese accents/case
+          const rawTail = transcript
+            .replace(
+              new RegExp(
+                `^.*?(?:(?:ei|hey|oi|ol[aá]|fala|e\\s*a[ií])[,\\s]+)?(?:${assistantName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|nova|novva)[,.!?\\s]*`,
+                'i'
+              ),
+              ''
+            )
+            .replace(/^[,.\-!?\s]+/, '')
+            .trim();
+
           playCallSound(state.settings.callSound || 'crystal');
+          desktopBridge.setWindowHidden(false);
+          desktopBridge.focusWindow();
           setExpanded(true);
-          if (command) {
-            void executePrompt(command);
+          flashMood('listening', 2400);
+
+          if (rawTail.length >= 2) {
+            showFeedback(rawTail, { tag: assistantName, durationMs: 3500 });
+            void executePrompt(rawTail);
           } else {
-            showFeedback('Ouvindo comando...', { tag: 'Voz' });
-            promptInputRef.current?.focus();
+            // User called "Ei, Novva" alone — open active real-time listening for the command!
+            window.setTimeout(() => {
+              toggleVoice();
+            }, 140);
           }
         },
         onEnd: () => {
@@ -844,6 +882,7 @@ export function App() {
     };
   }, [
     assistantName,
+    flashMood,
     state.settings.ai.openaiApiKey,
     state.settings.ai.openaiBaseUrl,
     state.settings.callSound,
@@ -852,6 +891,7 @@ export function App() {
     listening,
     executePrompt,
     showFeedback,
+    toggleVoice,
   ]);
 
   // Screen recording handlers

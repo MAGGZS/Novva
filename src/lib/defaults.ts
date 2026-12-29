@@ -47,7 +47,7 @@ export const DEFAULT_STATE: NovvaPersistedState = {
     micDeviceId: '',
     callSound: 'crystal',
     clipboardMediaWatch: true,
-    wakeWordEnabled: false,
+    wakeWordEnabled: true,
     hoverToOpen: false,
     autoHideFullscreen: true,
     autoHideBrowser: true,

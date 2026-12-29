@@ -417,20 +417,24 @@ function startDesktopContinuousWakeCapture(options: VoiceCaptureOptions): () => 
 
   const boot = async () => {
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: options.deviceId
-          ? {
-              deviceId: { ideal: options.deviceId },
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-            }
-          : {
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-            },
-      });
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: options.deviceId
+            ? {
+                deviceId: { ideal: options.deviceId },
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: true,
+              }
+            : {
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: true,
+              },
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
       if (stopped) {
         cleanup();
         return;
@@ -454,8 +458,8 @@ function startDesktopContinuousWakeCapture(options: VoiceCaptureOptions): () => 
 
         if (!speaking) {
           preRoll.push(frame);
-          if (preRoll.length > 5) preRoll.shift();
-          if (rms > 0.018 && !busy) {
+          if (preRoll.length > 7) preRoll.shift();
+          if (rms > 0.008 && !busy) {
             speaking = true;
             speechStartAt = now;
             lastVoiceAt = now;
@@ -465,13 +469,13 @@ function startDesktopContinuousWakeCapture(options: VoiceCaptureOptions): () => 
         }
 
         utteranceChunks.push(frame);
-        if (rms > 0.014) {
+        if (rms > 0.006) {
           lastVoiceAt = now;
         }
 
         const silenceMs = now - lastVoiceAt;
         const durMs = now - speechStartAt;
-        if (silenceMs > 820 || durMs > 5200) {
+        if (silenceMs > 700 || durMs > 5200) {
           const snap = utteranceChunks;
           utteranceChunks = [];
           speaking = false;
