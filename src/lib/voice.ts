@@ -560,7 +560,16 @@ export function startVoiceCapture(options: VoiceCaptureOptions): (() => void) | 
   };
 }
 
-let activePiperAudio: HTMLAudioElement | null = null;
+export const EDGE_NEURAL_VOICES: Array<{ id: string; label: string; style: string }> = [
+  { id: 'pt-BR-FranciscaNeural', label: 'Francisca', style: 'Feminina · Natural' },
+  { id: 'pt-BR-AntonioNeural', label: 'Antônio', style: 'Masculina · Natural' },
+  { id: 'pt-BR-ThalitaNeural', label: 'Thalita', style: 'Feminina · Expressiva' },
+  { id: 'pt-BR-DonatoNeural', label: 'Donato', style: 'Masculina · Calma' },
+  { id: 'pt-BR-BrendaNeural', label: 'Brenda', style: 'Feminina · Jovem' },
+  { id: 'pt-BR-FabioNeural', label: 'Fábio', style: 'Masculina · Direta' },
+];
+
+let activeTtsAudio: HTMLAudioElement | null = null;
 
 export function speakText(
   text: string,
@@ -568,9 +577,12 @@ export function speakText(
     | {
         rate?: number;
         voiceName?: string;
+        ttsEngine?: 'edge' | 'piper' | 'browser';
+        edgeVoice?: string;
         piperEnabled?: boolean;
         piperModelPath?: string;
         duckAudio?: boolean;
+        onError?: (msg: string) => void;
         onEnd?: () => void;
       }
     | (() => void)
@@ -619,43 +631,72 @@ export function speakText(
     window.speechSynthesis.speak(utterance);
   };
 
-  if (opts.piperEnabled && isDesktopRuntime()) {
-    void desktopBridge
-      .speakWithPiper(clean, opts.piperModelPath)
-      .then((res) => {
-        if (res.ok && res.dataUrl) {
-          const audio = new Audio(res.dataUrl);
-          activePiperAudio = audio;
-          audio.playbackRate = Math.max(0.8, Math.min(1.4, opts.rate ?? 1.0));
-          audio.onended = () => {
-            if (activePiperAudio === audio) activePiperAudio = null;
-            finish();
-          };
-          audio.onerror = () => {
-            if (activePiperAudio === audio) activePiperAudio = null;
+  const playAudioDataUrl = (dataUrl: string, onFail: () => void, playbackRate = 1) => {
+    const audio = new Audio(dataUrl);
+    activeTtsAudio = audio;
+    audio.playbackRate = Math.max(0.8, Math.min(1.4, playbackRate));
+    audio.onended = () => {
+      if (activeTtsAudio === audio) activeTtsAudio = null;
+      finish();
+    };
+    audio.onerror = () => {
+      if (activeTtsAudio === audio) activeTtsAudio = null;
+      onFail();
+    };
+    void audio.play().catch(() => {
+      if (activeTtsAudio === audio) activeTtsAudio = null;
+      onFail();
+    });
+  };
+
+  const engine = opts.ttsEngine || (opts.piperEnabled ? 'piper' : 'edge');
+
+  if (isDesktopRuntime()) {
+    const tryEdgeFallback = () => {
+      void desktopBridge
+        .speakWithEdge(clean, opts.edgeVoice || 'pt-BR-FranciscaNeural', opts.rate ?? 1.05)
+        .then((res) => {
+          if (res.ok && res.dataUrl) {
+            playAudioDataUrl(res.dataUrl, fallbackSpeech, 1);
+          } else {
             fallbackSpeech();
-          };
-          void audio.play().catch(() => fallbackSpeech());
-          return;
-        }
-        fallbackSpeech();
-      })
-      .catch(() => fallbackSpeech());
-    return;
+          }
+        })
+        .catch(() => fallbackSpeech());
+    };
+
+    if (engine === 'edge') {
+      tryEdgeFallback();
+      return;
+    }
+
+    if (engine === 'piper' || opts.piperEnabled) {
+      void desktopBridge
+        .speakWithPiper(clean, opts.piperModelPath)
+        .then((res) => {
+          if (res.ok && res.dataUrl) {
+            playAudioDataUrl(res.dataUrl, fallbackSpeech, opts.rate ?? 1.0);
+          } else {
+            fallbackSpeech();
+          }
+        })
+        .catch(() => fallbackSpeech());
+      return;
+    }
   }
 
   fallbackSpeech();
 }
 
 export function stopSpeaking(): void {
-  if (activePiperAudio) {
+  if (activeTtsAudio) {
     try {
-      activePiperAudio.pause();
-      activePiperAudio.currentTime = 0;
+      activeTtsAudio.pause();
+      activeTtsAudio.currentTime = 0;
     } catch {
       // ignore
     }
-    activePiperAudio = null;
+    activeTtsAudio = null;
   }
   if ('speechSynthesis' in window) {
     window.speechSynthesis.cancel();

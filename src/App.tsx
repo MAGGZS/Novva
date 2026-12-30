@@ -4,32 +4,45 @@ import * as Tooltip from '@radix-ui/react-tooltip';
 import {
   AppWindow,
   ArrowUp,
+  Bell,
+  Brain,
   CalendarCheck2,
   ChevronUp,
+  Clipboard,
   Compass,
   Cpu,
+  Droplets,
   Eye,
   EyeOff,
   Home,
+  LayoutGrid,
+  Link2,
+  ListChecks,
   Maximize2,
   MessageSquare,
   Mic,
   MicOff,
   Minus,
+  Monitor,
   Music,
+  Network,
   Palette,
   Pause,
   Play,
+  Search,
   Settings,
   ShieldCheck,
   Sparkles,
+  Timer,
   Wrench,
   X,
+  Zap,
 } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { getSurfaceCssVars, resolveAccentTokens } from '@/lib/accent';
 import {
   DEFAULT_BAR_CONFIG,
+  DEFAULT_HOVER_WIDGETS,
   DEFAULT_MASCOT_CONFIG,
   DEFAULT_STATE,
 } from '@/lib/defaults';
@@ -45,6 +58,7 @@ import { isVoiceSupported, speakText, startVoiceCapture, stopSpeaking } from '@/
 import { playAudioDataUrl, playCallSound, stopReminderAlarm } from '@/lib/sounds';
 import { MASCOT_MOOD_LABELS, NovvaMascot } from '@/components/NovvaMascot';
 import { CollapsedPillContent } from '@/components/CollapsedPillContent';
+import { HoverWidgetsPreview } from '@/components/HoverWidgetsPreview';
 import { NovvaSplashLoader } from '@/components/NovvaLoader';
 import type { RadialActionId } from '@/components/RadialMenu';
 import { ReminderAlert } from '@/components/ReminderAlert';
@@ -86,6 +100,29 @@ const SettingsView = lazy(() =>
 const CustomizeView = lazy(() =>
   import('@/components/views/CustomizeView').then((m) => ({ default: m.CustomizeView }))
 );
+const WindowHomeView = lazy(() =>
+  import('@/components/views/WindowHomeView').then((m) => ({ default: m.WindowHomeView }))
+);
+const BrainView = lazy(() =>
+  import('@/components/views/BrainView').then((m) => ({ default: m.BrainView }))
+);
+const FunctionsView = lazy(() =>
+  import('@/components/views/FunctionsView').then((m) => ({ default: m.FunctionsView }))
+);
+const MemoryView = lazy(() =>
+  import('@/components/views/MemoryView').then((m) => ({ default: m.MemoryView }))
+);
+const TasksView = lazy(() =>
+  import('@/components/views/TasksView').then((m) => ({ default: m.TasksView }))
+);
+import {
+  ClipboardSection,
+  HabitsSection,
+  MusicSection,
+  RemindersSection,
+  RoutinesSection,
+  TimersSection,
+} from '@/components/views/PanelSectionsView';
 
 import type {
   ActiveTimer,
@@ -97,6 +134,8 @@ import type {
   ClipboardEntry,
   CodingCliId,
   CustomRoutine,
+  MemoryCategory,
+  MemoryFact,
   NovvaPersistedState,
   NowPlayingSnapshot,
   PillWidgetId,
@@ -104,35 +143,191 @@ import type {
   QuotesSnapshot,
   ReminderItem,
   TabId,
+  TaskPriority,
   TelemetrySnapshot,
   TrayFileItem,
   UpdateState,
   WeatherSnapshot,
   WhatsAppDraft,
+  WindowSectionId,
 } from '@/types/novva';
 
 type SectionId = TabId | 'customize' | 'settings';
 
-const SIDEBAR_ITEMS: Array<{
-  id: SectionId;
+const BAR_SIDEBAR_ITEMS: Array<{
+  id: TabId;
   label: string;
   subtitle: string;
   icon: typeof Home;
 }> = [
-  { id: 'now', label: 'Agora', subtitle: 'Resumo do dia, mídia e atalhos', icon: Home },
-  { id: 'chat', label: 'Conversa', subtitle: 'IA conectada + mapa de memórias', icon: MessageSquare },
-  { id: 'workspace', label: 'Espaço', subtitle: 'Agenda, lembretes, rotinas e WhatsApp', icon: CalendarCheck2 },
-  { id: 'system', label: 'Sistema', subtitle: 'Saúde do PC, Pro Max e áudio por app', icon: Cpu },
-  { id: 'studio', label: 'Estúdio', subtitle: 'Agentes CLI, mídia, tradutor e pausa', icon: Wrench },
-  { id: 'customize', label: 'Meu Novva', subtitle: 'Mascote vivo e controle total da barra', icon: Palette },
-  { id: 'settings', label: 'Ajustes', subtitle: 'Voz, provedor de IA, integrações e update', icon: Settings },
+  { id: 'now', label: 'Início', subtitle: 'Resumo do dia, conversa e música', icon: Home },
+  { id: 'chat', label: 'Conversa', subtitle: 'Chat direto com o assistente', icon: MessageSquare },
+  { id: 'memory', label: 'Memória', subtitle: 'Grafo estilo Obsidian das suas lembranças', icon: Network },
+  { id: 'tasks', label: 'Tarefas', subtitle: 'Toque no círculo para concluir', icon: ListChecks },
+  { id: 'reminders', label: 'Lembretes', subtitle: 'Avisos e alarmes com horário', icon: Bell },
+  { id: 'habits', label: 'Hábitos', subtitle: 'Metas e progresso diário', icon: Droplets },
+  { id: 'timers', label: 'Timers', subtitle: 'Cronômetros e foco Pomodoro', icon: Timer },
+  { id: 'music', label: 'Música', subtitle: 'Spotify e controles de mídia', icon: Music },
+  { id: 'clipboard', label: 'Copiados', subtitle: 'Histórico de área de transferência e notas', icon: Clipboard },
+  { id: 'routines', label: 'Rotinas', subtitle: 'Automações de vários passos', icon: Zap },
+  { id: 'system', label: 'Meu PC', subtitle: 'Verificar PC, atalhos e desempenho', icon: Monitor },
+  { id: 'studio', label: 'Estúdio', subtitle: 'Agentes CLI, tradutor, gravador e pausa', icon: Wrench },
 ];
+
+interface WindowNavItem {
+  id: WindowSectionId;
+  group: 'main' | 'assistant' | 'system';
+  label: string;
+  subtitle: string;
+  icon: typeof Home;
+  badgeColor: string;
+  keywords: string;
+}
+
+const WINDOW_NAV_ITEMS: WindowNavItem[] = [
+  {
+    id: 'home',
+    group: 'main',
+    label: 'Início',
+    subtitle: 'Central de controle, atalhos e status do assistente',
+    icon: Home,
+    badgeColor: 'bg-[#9bf35a]/20 text-[#9bf35a]',
+    keywords: 'inicio home painel resumo dashboard',
+  },
+  {
+    id: 'chat',
+    group: 'main',
+    label: 'Conversar',
+    subtitle: 'Converse por texto ou voz com o assistente',
+    icon: MessageSquare,
+    badgeColor: 'bg-sky-500/20 text-sky-300',
+    keywords: 'conversa chat mensagens',
+  },
+  {
+    id: 'memory',
+    group: 'main',
+    label: 'Memória',
+    subtitle: 'Grafo estilo Obsidian com tudo que o assistente aprendeu sobre você',
+    icon: Network,
+    badgeColor: 'bg-pink-500/20 text-pink-300',
+    keywords: 'memoria grafo obsidian lembrancas fatos aprender',
+  },
+  {
+    id: 'tasks',
+    group: 'main',
+    label: 'Tarefas',
+    subtitle: 'Lista organizada por prioridade — toque no círculo para concluir',
+    icon: ListChecks,
+    badgeColor: 'bg-emerald-500/20 text-emerald-300',
+    keywords: 'tarefas todo lista prioridades pendencias todoist',
+  },
+  {
+    id: 'personalize',
+    group: 'main',
+    label: 'Personalizar',
+    subtitle: 'Deixe o assistente do seu jeito — as mudanças aparecem na hora no topo da tela',
+    icon: Palette,
+    badgeColor: 'bg-fuchsia-500/20 text-fuchsia-300',
+    keywords: 'personalizar mascote cor olhos acessorios nome visual',
+  },
+  {
+    id: 'brain',
+    group: 'assistant',
+    label: 'Cérebro (IA)',
+    subtitle: 'Automático grátis com troca entre IAs ou escolha seu provedor e modelo',
+    icon: Brain,
+    badgeColor: 'bg-violet-500/20 text-violet-300',
+    keywords: 'cerebro ia groq gemini openai chatgpt nvidia ollama modelo chave api gratis',
+  },
+  {
+    id: 'functions',
+    group: 'assistant',
+    label: 'Funções',
+    subtitle: 'Ensine coisas novas para abrir e veja tudo que o assistente sabe fazer',
+    icon: Sparkles,
+    badgeColor: 'bg-rose-500/20 text-rose-300',
+    keywords: 'funcoes ensinar abrir programas atalhos comandos youtube',
+  },
+  {
+    id: 'voice',
+    group: 'assistant',
+    label: 'Voz',
+    subtitle: 'Microfone, escuta contínua ("Ei, Novva"), voz neural e comportamento',
+    icon: Mic,
+    badgeColor: 'bg-pink-500/20 text-pink-300',
+    keywords: 'voz microfone tts piper whisper audio ducking escuta continua',
+  },
+  {
+    id: 'notch',
+    group: 'assistant',
+    label: 'Entalho & Widgets',
+    subtitle: 'Configure o preview ao passar o mouse (Spotify, Clima, Memória) e o painel',
+    icon: LayoutGrid,
+    badgeColor: 'bg-blue-500/20 text-blue-300',
+    keywords: 'entalho ilha hover preview widgets spotify clima memoria barra layout tema',
+  },
+  {
+    id: 'routines',
+    group: 'assistant',
+    label: 'Rotinas & Espaço',
+    subtitle: 'Lembretes, rotinas automáticas, macros, WhatsApp, bandeja e copiados',
+    icon: CalendarCheck2,
+    badgeColor: 'bg-amber-500/20 text-amber-300',
+    keywords: 'rotinas lembretes macros whatsapp bandeja copiados clipboard',
+  },
+  {
+    id: 'system',
+    group: 'system',
+    label: 'Meu PC',
+    subtitle: 'Verificação completa do PC, processos, mixer de áudio por app e modo game',
+    icon: Cpu,
+    badgeColor: 'bg-emerald-500/20 text-emerald-300',
+    keywords: 'meu pc sistema verificar cpu ram memoria gpu audio volume game',
+  },
+  {
+    id: 'studio',
+    group: 'system',
+    label: 'Estúdio',
+    subtitle: 'Agentes CLI, tradutor instantâneo, gravador de tela e ferramentas locais',
+    icon: Wrench,
+    badgeColor: 'bg-indigo-500/20 text-indigo-300',
+    keywords: 'estudio gravador tradutor pdf imagem download cli claude codex',
+  },
+  {
+    id: 'connections',
+    group: 'system',
+    label: 'Conexões & Mais',
+    subtitle: 'Webhooks, Google Calendar (.ics), E-mail IMAP, Todoist e atualizações',
+    icon: Link2,
+    badgeColor: 'bg-teal-500/20 text-teal-300',
+    keywords: 'conexoes webhooks calendario email imap todoist update atualizacao',
+  },
+];
+
+const SIDEBAR_ITEMS = BAR_SIDEBAR_ITEMS;
+
+function mapToWindowSection(raw: string | null | undefined): WindowSectionId {
+  if (!raw) return 'home';
+  const valid = WINDOW_NAV_ITEMS.find((i) => i.id === raw);
+  if (valid) return valid.id;
+  if (raw === 'now') return 'home';
+  if (raw === 'customize') return 'notch';
+  if (raw === 'settings') return 'brain';
+  if (raw === 'workspace') return 'routines';
+  if (raw === 'reminders' || raw === 'habits' || raw === 'timers' || raw === 'clipboard') return 'routines';
+  return 'home';
+}
 
 const SHELL_SPRING = {
   type: 'spring' as const,
-  stiffness: 310,
-  damping: 30,
-  mass: 0.85,
+  stiffness: 430,
+  damping: 35,
+  mass: 0.72,
+};
+
+const PANEL_REVEAL_TRANSITION = {
+  duration: 0.2,
+  ease: [0.22, 1, 0.36, 1] as const,
 };
 
 function getInitialViewMode(): 'bar' | 'window' | 'onboarding' | 'widget' {
@@ -145,18 +340,15 @@ function getInitialViewMode(): 'bar' | 'window' | 'onboarding' | 'widget' {
 function getInitialSection(): SectionId {
   const params = new URLSearchParams(window.location.search);
   const t = params.get('tab');
-  if (
-    t === 'now' ||
-    t === 'chat' ||
-    t === 'workspace' ||
-    t === 'system' ||
-    t === 'studio' ||
-    t === 'customize' ||
-    t === 'settings'
-  ) {
+  if (t === 'now' || t === 'chat' || t === 'workspace' || t === 'system' || t === 'studio') {
     return t;
   }
   return 'now';
+}
+
+function getInitialWindowSection(): WindowSectionId {
+  const params = new URLSearchParams(window.location.search);
+  return mapToWindowSection(params.get('tab'));
 }
 
 function formatClock(date: Date): string {
@@ -204,11 +396,21 @@ function mergeHydratedState(saved: NovvaPersistedState): NovvaPersistedState {
     pillWidgets = derived;
   }
 
+  const mergedHoverWidgets =
+    Array.isArray(savedBar?.hoverWidgets) && savedBar.hoverWidgets.length > 0
+      ? savedBar.hoverWidgets
+      : DEFAULT_HOVER_WIDGETS.map((w) => ({ ...w }));
+
   const mergedBar = {
     ...DEFAULT_BAR_CONFIG,
     ...(savedBar || {}),
     shape: savedBar?.shape ?? saved.settings?.barShape ?? DEFAULT_BAR_CONFIG.shape,
     pillWidgets,
+    hoverPreviewEnabled: savedBar?.hoverPreviewEnabled ?? true,
+    hoverPreviewLayout: savedBar?.hoverPreviewLayout === 'grid' ? ('grid' as const) : ('row' as const),
+    hoverPreviewColumns: savedBar?.hoverPreviewColumns === 2 ? (2 as const) : (3 as const),
+    hoverPreviewWidth: savedBar?.hoverPreviewWidth ?? DEFAULT_BAR_CONFIG.hoverPreviewWidth,
+    hoverWidgets: mergedHoverWidgets,
   };
   const mergedMascot = {
     ...DEFAULT_MASCOT_CONFIG,
@@ -234,6 +436,7 @@ function mergeHydratedState(saved: NovvaPersistedState): NovvaPersistedState {
     phrases: saved.phrases || [],
     reminders: saved.reminders || [],
     routines: saved.routines || [],
+    customShortcuts: Array.isArray(saved.customShortcuts) ? saved.customShortcuts : [],
     webhooks: saved.webhooks || [],
     whatsappPins: (saved.whatsappPins || []).filter((p) => !SEED_PIN_IDS.has(p.id)),
     clipboardHistory: Array.isArray(saved.clipboardHistory) ? saved.clipboardHistory.slice(0, 50) : [],
@@ -253,8 +456,11 @@ export function App() {
   const [state, setState] = useState<NovvaPersistedState>(DEFAULT_STATE);
   const [hydrated, setHydrated] = useState(false);
 
-  const [expanded, setExpanded] = useState(!isDesktop);
+  const [expanded, setExpanded] = useState(false);
+  const [hoverPreviewOpen, setHoverPreviewOpen] = useState(false);
   const [activeSection, setActiveSection] = useState<SectionId>(getInitialSection);
+  const [windowSection, setWindowSection] = useState<WindowSectionId>(getInitialWindowSection);
+  const [settingsSearch, setSettingsSearch] = useState('');
   const [radialOpen, setRadialOpen] = useState(false);
   const [hudOpen, setHudOpen] = useState(false);
 
@@ -273,6 +479,13 @@ export function App() {
   const [translateSeed, setTranslateSeed] = useState('');
   const [downloadSeed, setDownloadSeed] = useState('');
   const [cliSeed, setCliSeed] = useState<{ cli: CodingCliId; prompt: string; nonce: number } | null>(null);
+  const [pendingCliApproval, setPendingCliApproval] = useState<{
+    cli: CodingCliId;
+    prompt: string;
+    cwd: string;
+    targetFile: string;
+    sessionNote: string;
+  } | null>(null);
   const [firingReminder, setFiringReminder] = useState<ReminderItem | null>(null);
   const lastClipUrlRef = useRef<string>('');
   const skipNextWriteRef = useRef(false);
@@ -286,6 +499,7 @@ export function App() {
 
   const [now, setNow] = useState(() => new Date());
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
+  const [measuredPillWidth, setMeasuredPillWidth] = useState<number | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot | null>(null);
   const [cpuHistory, setCpuHistory] = useState<number[]>(() => Array(28).fill(22));
   const [ramHistory, setRamHistory] = useState<number[]>(() => Array(28).fill(46));
@@ -415,28 +629,33 @@ export function App() {
   // Listen for cross-window tab navigation
   useEffect(() => {
     return desktopBridge.onNavigateTab((tab) => {
+      if (viewMode === 'window') {
+        setWindowSection(mapToWindowSection(tab));
+        return;
+      }
       if (
         tab === 'now' ||
         tab === 'chat' ||
         tab === 'workspace' ||
         tab === 'system' ||
-        tab === 'studio' ||
-        tab === 'customize' ||
-        tab === 'settings'
+        tab === 'studio'
       ) {
         setActiveSection(tab);
       }
     });
-  }, []);
+  }, [viewMode]);
 
-  // Persist state locally
+  // Persist state locally (debounced 180ms so rapid slider/drag changes never cause IPC/disk stalls)
   useEffect(() => {
     if (!hydrated) return;
     if (skipNextWriteRef.current) {
       skipNextWriteRef.current = false;
       return;
     }
-    void desktopBridge.writeStore(state);
+    const id = window.setTimeout(() => {
+      void desktopBridge.writeStore(state);
+    }, 180);
+    return () => window.clearTimeout(id);
   }, [state, hydrated]);
 
   // Subscribe to Electron auto-updater events
@@ -468,13 +687,15 @@ export function App() {
 
   useEffect(() => {
     if (!isDesktop || viewMode !== 'bar') return;
-    if (expanded || firingReminder || quickContext) {
+    if (expanded || hoverPreviewOpen || firingReminder || quickContext || pendingCliApproval) {
       desktopBridge.setInteractive(true);
-      desktopBridge.focusWindow();
+      if (expanded || firingReminder || quickContext || pendingCliApproval) {
+        desktopBridge.focusWindow();
+      }
     } else if (!radialOpen && !hudOpen) {
       desktopBridge.setInteractive(false);
     }
-  }, [isDesktop, viewMode, expanded, firingReminder, quickContext, radialOpen, hudOpen]);
+  }, [isDesktop, viewMode, expanded, hoverPreviewOpen, firingReminder, quickContext, pendingCliApproval, radialOpen, hudOpen]);
 
   useEffect(() => {
     if (!isDesktop || viewMode !== 'bar') return;
@@ -482,6 +703,17 @@ export function App() {
     desktopBridge.setOverlayMode(fullscreenNeeded ? 'fullscreen' : 'bar');
     if (fullscreenNeeded) desktopBridge.setInteractive(true);
   }, [isDesktop, viewMode, radialOpen, hudOpen, firingReminder]);
+
+  // Automatically toggle Windows Do Not Disturb (Não Perturbe) while Focus Mode HUD is open
+  useEffect(() => {
+    if (!isDesktop || !(state.settings.focusMuteNotifications ?? true)) return;
+    if (hudOpen) {
+      void desktopBridge.setWindowsDnd(true);
+      return () => {
+        void desktopBridge.setWindowsDnd(false);
+      };
+    }
+  }, [isDesktop, hudOpen, state.settings.focusMuteNotifications]);
 
   // Reminder alarm watcher (runs in bar mode or standalone web)
   useEffect(() => {
@@ -596,34 +828,58 @@ export function App() {
 
   // Smart Telemetry polling (zero PowerShell cost when collapsed!)
   const refreshTelemetry = useCallback(async () => {
-    const isLight = viewMode === 'bar' && !expanded && !hudOpen;
-    const includeGpu = Boolean(bar.pillWidgets?.includes('gpu'));
+    const isLight = viewMode === 'bar' && !expanded && !hoverPreviewOpen && !hudOpen;
+    const includeGpu = Boolean(
+      bar.pillWidgets?.includes('gpu') ||
+        (hoverPreviewOpen && bar.hoverWidgets?.some((w) => w.id === 'memory' && w.enabled))
+    );
     const snap = await desktopBridge.getTelemetry({ light: isLight, includeGpu });
     setTelemetry(snap);
     setCpuHistory((prev) => [...prev.slice(1), snap.cpu]);
     setRamHistory((prev) => [...prev.slice(1), snap.ramPercent]);
-  }, [bar.pillWidgets, expanded, hudOpen, viewMode]);
+  }, [bar.hoverWidgets, bar.pillWidgets, expanded, hoverPreviewOpen, hudOpen, viewMode]);
 
   useEffect(() => {
     if (viewMode === 'onboarding' || viewMode === 'widget') return;
-    void refreshTelemetry();
+    // Defer initial refresh by 280ms on expand/hover transition so heavy Windows IPC never stalls mid-spring
+    const bootDelay = window.setTimeout(() => void refreshTelemetry(), 280);
     const id = window.setInterval(() => {
       if (!document.hidden) void refreshTelemetry();
-    }, 2600);
-    return () => window.clearInterval(id);
+    }, 3000);
+    return () => {
+      window.clearTimeout(bootDelay);
+      window.clearInterval(id);
+    };
   }, [refreshTelemetry, viewMode]);
 
-  // Smart Now Playing (Spotify / Windows SMTC) polling
+  // Smart Now Playing (Spotify / Windows SMTC) polling with equality guard to avoid wasted re-renders
   const needsMediaPoll =
     viewMode === 'window' ||
     viewMode === 'widget' ||
     expanded ||
+    hoverPreviewOpen ||
+    Boolean(bar.hoverPreviewEnabled) ||
     Boolean(bar.pillWidgets?.includes('media')) ||
     Boolean(bar.pillWidgets?.includes('mediaControls'));
 
   const refreshNowPlaying = useCallback(async () => {
     const snap = await desktopBridge.getNowPlaying();
-    setNowPlaying(snap);
+    setNowPlaying((prev) => {
+      if (!prev && !snap) return prev;
+      if (
+        prev &&
+        snap &&
+        prev.title === snap.title &&
+        prev.artist === snap.artist &&
+        prev.isPlaying === snap.isPlaying &&
+        prev.positionSec === snap.positionSec &&
+        prev.durationSec === snap.durationSec &&
+        prev.coverDataUrl === snap.coverDataUrl
+      ) {
+        return prev;
+      }
+      return snap;
+    });
   }, []);
 
   useEffect(() => {
@@ -718,9 +974,9 @@ export function App() {
     [flashMood, showFeedback]
   );
 
-  // Tasks & Todoist
+  // Tasks, Memories, Habits & Todoist
   const handleAddTask = useCallback(
-    (title: string, time?: string) => {
+    (title: string, time?: string, priority: TaskPriority = 'normal') => {
       const clean = title.trim();
       if (!clean) return;
       setState((prev) => ({
@@ -730,6 +986,7 @@ export function App() {
             id: `task-${Date.now()}`,
             title: clean,
             time,
+            priority,
             done: false,
             createdAt: Date.now(),
           },
@@ -743,6 +1000,71 @@ export function App() {
     },
     [awardXp, state.settings.todoistToken]
   );
+
+  const handleCycleTaskPriority = useCallback((id: string) => {
+    const order: TaskPriority[] = ['normal', 'medium', 'high'];
+    setState((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) => {
+        if (t.id !== id) return t;
+        const curr = t.priority || 'normal';
+        const next = order[(order.indexOf(curr) + 1) % order.length];
+        return { ...t, priority: next };
+      }),
+    }));
+  }, []);
+
+  const handleAddMemory = useCallback(
+    (text: string, category?: MemoryCategory) => {
+      const clean = text.trim();
+      if (!clean) return;
+      setState((prev) => ({
+        ...prev,
+        memories: [
+          {
+            id: `mem-${Date.now()}`,
+            text: clean,
+            category,
+            links: [],
+            createdAt: Date.now(),
+          },
+          ...prev.memories,
+        ],
+      }));
+      awardXp(5);
+      showFeedback('Salvo no canvas de memória.', { tag: 'Memória' });
+    },
+    [awardXp, showFeedback]
+  );
+
+  const handleUpdateMemory = useCallback(
+    (id: string, patch: Partial<Pick<MemoryFact, 'text' | 'category' | 'links'>>) => {
+      setState((prev) => ({
+        ...prev,
+        memories: prev.memories.map((m) => (m.id === id ? { ...m, ...patch } : m)),
+      }));
+    },
+    []
+  );
+
+  const handleAddHabit = useCallback((label: string, target: number, unit: string) => {
+    const clean = label.trim();
+    if (!clean) return;
+    setState((prev) => ({
+      ...prev,
+      habits: [
+        ...prev.habits,
+        { id: `hab-${Date.now()}`, label: clean, current: 0, target, unit },
+      ],
+    }));
+  }, []);
+
+  const handleDeleteHabit = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      habits: prev.habits.filter((h) => h.id !== id),
+    }));
+  }, []);
 
   const handleToggleTask = useCallback(
     (id: string) => {
@@ -821,6 +1143,7 @@ export function App() {
         macros: state.macros,
         phrases: state.phrases,
         routines: state.routines,
+        customShortcuts: state.customShortcuts || [],
         webhooks: state.webhooks,
         history: historySnapshot,
         weather,
@@ -902,11 +1225,17 @@ export function App() {
       }
 
       if (result.effects?.runCli) {
-        setCliSeed({
+        setPendingCliApproval({
           cli: result.effects.runCli.cli,
           prompt: result.effects.runCli.prompt,
-          nonce: Date.now(),
+          cwd: '',
+          targetFile: '',
+          sessionNote: '',
         });
+        if (viewMode === 'bar') {
+          setExpanded(false);
+          setHoverPreviewOpen(false);
+        }
       }
 
       if (result.playAudioDataUrl) {
@@ -916,12 +1245,31 @@ export function App() {
       if (result.effects?.openHud) {
         setHudOpen(true);
       } else if (result.effects?.openSettings) {
-        setActiveSection('settings');
+        if (viewMode === 'bar') {
+          setExpanded(false);
+          setHoverPreviewOpen(false);
+          if (isDesktop) {
+            desktopBridge.openAppWindow('brain');
+          } else {
+            setWindowSection('brain');
+            setViewMode('window');
+          }
+        } else {
+          setWindowSection('brain');
+        }
       } else if (result.effects?.openTab) {
-        setActiveSection(result.effects.openTab);
+        if (viewMode === 'window') {
+          setWindowSection(mapToWindowSection(result.effects.openTab));
+        } else {
+          setActiveSection(result.effects.openTab);
+        }
       } else if (result.whatsappDraft) {
-        setActiveSection('chat');
-      } else if (activeSection !== 'chat' && !hudOpen) {
+        if (viewMode === 'window') setWindowSection('chat');
+        else setActiveSection('chat');
+      } else if (
+        (viewMode === 'window' ? windowSection !== 'chat' : activeSection !== 'chat') &&
+        !hudOpen
+      ) {
         const isLongReply = result.reply.length > 130;
         showFeedback(result.reply, {
           tag: result.actionTag,
@@ -936,7 +1284,9 @@ export function App() {
         speakText(result.reply, {
           rate: state.settings.voiceRate,
           voiceName: state.settings.voiceName,
-          piperEnabled: state.settings.piperEnabled,
+          ttsEngine: state.settings.ttsEngine || (state.settings.piperEnabled ? 'piper' : 'edge'),
+          edgeVoice: state.settings.edgeVoice || 'pt-BR-FranciscaNeural',
+          piperEnabled: state.settings.ttsEngine === 'piper' || state.settings.piperEnabled,
           piperModelPath: state.settings.piperModelPath,
           duckAudio: state.settings.audioDucking ?? true,
           onEnd: () => flashMood(targetMood, 1400),
@@ -958,11 +1308,15 @@ export function App() {
       state.messages,
       state.phrases,
       state.routines,
+      state.customShortcuts,
       state.settings,
       state.tasks,
       state.webhooks,
       telemetry,
+      viewMode,
       weather,
+      windowSection,
+      isDesktop,
     ]
   );
 
@@ -1303,6 +1657,7 @@ export function App() {
       if (action === 'toggle-bar' && viewMode === 'bar') {
         setHudOpen(false);
         setRadialOpen(false);
+        setHoverPreviewOpen(false);
         setExpanded((v) => {
           const next = !v;
           if (next) window.setTimeout(() => promptInputRef.current?.focus(), 40);
@@ -1323,14 +1678,22 @@ export function App() {
       } else if (action === 'open-settings') {
         setHudOpen(false);
         setRadialOpen(false);
-        setExpanded(true);
-        setActiveSection('settings');
+        setHoverPreviewOpen(false);
+        setExpanded(false);
+        if (isDesktop) {
+          desktopBridge.openAppWindow('home');
+        } else {
+          setWindowSection('home');
+          setViewMode('window');
+        }
       } else if (action === 'window-blur' && viewMode === 'bar') {
         if (!hudOpen && !radialOpen && !document.querySelector('[role="alertdialog"]')) {
           setExpanded(false);
+          setHoverPreviewOpen(false);
           desktopBridge.setInteractive(false);
         }
       } else if (action === 'open-translate') {
+        setHoverPreviewOpen(false);
         setExpanded(true);
         setActiveSection('studio');
         void desktopBridge.getClipboard().then((clip) => {
@@ -1340,8 +1703,9 @@ export function App() {
     });
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && viewMode === 'bar' && expanded && !hudOpen && !radialOpen) {
+      if (e.key === 'Escape' && viewMode === 'bar' && (expanded || hoverPreviewOpen) && !hudOpen && !radialOpen) {
         setExpanded(false);
+        setHoverPreviewOpen(false);
       }
       if (e.altKey && (viewMode === 'window' || expanded) && !hudOpen && !radialOpen) {
         const idx = Number(e.key) - 1;
@@ -1394,25 +1758,58 @@ export function App() {
 
   const handleConfirmWhatsApp = useCallback(
     async (messageId: string, draft: WhatsAppDraft) => {
-      await desktopBridge.openTarget(`https://wa.me/?text=${encodeURIComponent(draft.message)}`);
-      setState((prev) => ({
-        ...prev,
-        messages: prev.messages.map((m) =>
-          m.id === messageId && m.whatsappDraft
-            ? { ...m, whatsappDraft: { ...m.whatsappDraft, sent: true } }
-            : m
-        ),
-      }));
-      showFeedback(`WhatsApp aberto para ${draft.recipient}.`, { tag: 'WhatsApp' });
+      const target = (draft.phone || draft.recipient || '').trim();
+      const direct = await desktopBridge.waSend(target, draft.message);
+
+      if (direct.ok) {
+        setState((prev) => ({
+          ...prev,
+          messages: prev.messages.map((m) =>
+            m.id === messageId && m.whatsappDraft
+              ? { ...m, whatsappDraft: { ...m.whatsappDraft, sent: true } }
+              : m
+          ),
+        }));
+        showFeedback(direct.message, { tag: 'WhatsApp' });
+        flashMood('done', 1800);
+        return;
+      }
+
+      // Fallback to WhatsApp Desktop/Web if QR Code bridge is not connected yet
+      if (direct.notConnected) {
+        const cleanDigits = (draft.phone || '').replace(/\D/g, '');
+        const url = cleanDigits
+          ? `https://wa.me/${cleanDigits}?text=${encodeURIComponent(draft.message)}`
+          : `https://wa.me/?text=${encodeURIComponent(draft.message)}`;
+        await desktopBridge.openTarget(url);
+        setState((prev) => ({
+          ...prev,
+          messages: prev.messages.map((m) =>
+            m.id === messageId && m.whatsappDraft
+              ? { ...m, whatsappDraft: { ...m.whatsappDraft, sent: true } }
+              : m
+          ),
+        }));
+        showFeedback(
+          `WhatsApp aberto para ${draft.recipient}. Conecte o QR Code em Conexões para envio direto.`,
+          { tag: 'WhatsApp', durationMs: 5500 }
+        );
+      } else {
+        showFeedback(direct.message, { tag: 'WhatsApp', durationMs: 5500 });
+        flashMood('alert', 2000);
+      }
     },
-    [showFeedback]
+    [flashMood, showFeedback]
   );
 
-  const handleOpenFullWindow = () => {
+  const handleOpenFullWindow = (section?: WindowSectionId) => {
+    const target: WindowSectionId = section || mapToWindowSection(activeSection);
+    setHoverPreviewOpen(false);
     if (isDesktop) {
       setExpanded(false);
-      desktopBridge.openAppWindow(activeSection);
+      desktopBridge.openAppWindow(target);
     } else {
+      setWindowSection(target);
       setWindowSplash(true);
       setViewMode('window');
     }
@@ -1423,21 +1820,71 @@ export function App() {
       desktopBridge.windowControl('to-island');
     } else {
       setViewMode('bar');
-      setExpanded(true);
+      setExpanded(false);
+      setHoverPreviewOpen(false);
     }
   };
 
-  // Hover-to-open handlers (bar mode)
+  // Hover opens ONLY the customizable Widgets Preview (never the full expanded panel!)
   const handleShellMouseEnter = () => {
     desktopBridge.setInteractive(true);
     if (hoverCloseTimerRef.current) {
       window.clearTimeout(hoverCloseTimerRef.current);
       hoverCloseTimerRef.current = null;
     }
-    if (state.settings.hoverToOpen && !expanded) {
-      hoverOpenTimerRef.current = window.setTimeout(() => setExpanded(true), 180);
+    const previewAllowed = bar.hoverPreviewEnabled ?? true;
+    if (previewAllowed && !expanded && !hoverPreviewOpen && !listening) {
+      hoverOpenTimerRef.current = window.setTimeout(() => {
+        setHoverPreviewOpen(true);
+      }, 140);
     }
   };
+
+  const handleApproveCliDispatch = useCallback(async () => {
+    if (!pendingCliApproval) return;
+    const req = pendingCliApproval;
+    const cleanPrompt = req.prompt.trim();
+    if (!cleanPrompt) return;
+
+    const contextParts: string[] = [];
+    if (req.sessionNote.trim()) contextParts.push(`Sessão: ${req.sessionNote.trim()}`);
+    if (req.targetFile.trim()) contextParts.push(`Arquivo em foco: ${req.targetFile.trim()}`);
+    const composedPrompt =
+      contextParts.length > 0 ? `${contextParts.join(' | ')}\n\nTarefa: ${cleanPrompt}` : cleanPrompt;
+
+    const cliLabel =
+      req.cli === 'claude' ? 'Claude Code' : req.cli === 'codex' ? 'Codex' : 'Gemini CLI';
+
+    setPendingCliApproval(null);
+    setCliSeed({ cli: req.cli, prompt: composedPrompt, nonce: Date.now() });
+    setCliStatus({
+      running: true,
+      cli: req.cli,
+      prompt: cleanPrompt,
+      startedAt: Date.now(),
+    });
+    showFeedback(`Tarefa aprovada e enviada para ${cliLabel}.`, { tag: 'CLI', durationMs: 4500 });
+    flashMood('thinking', 2400);
+
+    try {
+      const res = await desktopBridge.runCodingCli({
+        cli: req.cli,
+        prompt: composedPrompt,
+        cwd: req.cwd.trim() || undefined,
+      });
+      setCliStatus(null);
+      if (res.ok) {
+        showFeedback(`${cliLabel} concluiu a tarefa.`, { tag: 'CLI', durationMs: 5000 });
+        flashMood('done', 2200);
+      } else {
+        showFeedback(res.message || `Falha ao executar ${cliLabel}.`, { tag: 'CLI', durationMs: 5500 });
+        flashMood('alert', 2200);
+      }
+    } catch {
+      setCliStatus(null);
+      showFeedback(`Erro ao acionar ${cliLabel}.`, { tag: 'CLI' });
+    }
+  }, [flashMood, pendingCliApproval, showFeedback]);
 
   const handleShellMouseLeave = () => {
     if (hoverOpenTimerRef.current) {
@@ -1445,17 +1892,14 @@ export function App() {
       hoverOpenTimerRef.current = null;
     }
     const hasModal = Boolean(document.querySelector('[role="alertdialog"]'));
-    if (state.settings.hoverToOpen && expanded && !radialOpen && !hudOpen && !hasModal) {
-      const tag = document.activeElement?.tagName;
-      if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
-        hoverCloseTimerRef.current = window.setTimeout(() => {
-          setExpanded(false);
-          desktopBridge.setInteractive(false);
-        }, 420);
-        return;
-      }
+    if (hoverPreviewOpen && !expanded && !radialOpen && !hudOpen && !hasModal && !pendingCliApproval) {
+      hoverCloseTimerRef.current = window.setTimeout(() => {
+        setHoverPreviewOpen(false);
+        desktopBridge.setInteractive(false);
+      }, 320);
+      return;
     }
-    if (!radialOpen && !hudOpen && !hasModal) {
+    if (!expanded && !radialOpen && !hudOpen && !hasModal && !pendingCliApproval) {
       desktopBridge.setInteractive(false);
     }
   };
@@ -1467,9 +1911,6 @@ export function App() {
     const found = [...state.messages].reverse().find((m) => m.role === 'assistant');
     return found?.content || null;
   }, [state.messages]);
-
-  const currentMeta =
-    SIDEBAR_ITEMS.find((i) => i.id === activeSection) || SIDEBAR_ITEMS[0];
 
   const handlePromptSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1497,6 +1938,8 @@ export function App() {
           quotes={quotes}
           nowPlaying={nowPlaying}
           openTasksCount={openTasksCount}
+          tasks={state.tasks}
+          activeTimer={activeTimer}
           onUpdate={(next) => setState((prev) => ({ ...prev, settings: next }))}
           onStatusFeedback={(m) => showFeedback(m, { tag: 'Estilo' })}
         />
@@ -1577,16 +2020,25 @@ export function App() {
       return (
         <NowView
           accent={accent}
+          userName={state.settings.userName || 'Você'}
+          assistantName={assistantName}
           clockText={clockText}
           dateText={dateText}
           telemetry={telemetry}
           weather={weather}
           quotes={quotes}
           nowPlaying={nowPlaying}
+          messages={state.messages}
           tasks={state.tasks}
+          remindersCount={activeRemindersCount}
           habits={state.habits}
           activeTimer={activeTimer}
+          prompt={prompt}
+          listening={listening}
           privacyBlur={state.settings.privacyBlur}
+          onPromptChange={setPrompt}
+          onSubmitPrompt={handlePromptSubmit}
+          onToggleVoice={toggleVoice}
           onRunRoutine={() => void executePrompt('bom dia')}
           onIncrementHabit={(id) => {
             setState((prev) => ({
@@ -1622,6 +2074,8 @@ export function App() {
         <ChatView
           accent={accent}
           assistantName={assistantName}
+          mascot={mascot}
+          mood={mood}
           messages={state.messages}
           streamingReply={streamingReply}
           memories={state.memories}
@@ -1642,17 +2096,281 @@ export function App() {
           onToggleVoice={toggleVoice}
           onQuickPrompt={(p) => void executePrompt(p)}
           onConfirmWhatsApp={(id, draft) => void handleConfirmWhatsApp(id, draft)}
+          onClearChat={() => setState((prev) => ({ ...prev, messages: [] }))}
+        />
+      );
+    }
+    if (activeSection === 'memory') {
+      return (
+        <MemoryView
+          accent={accent}
+          userName={state.settings.userName || 'Você'}
+          memories={state.memories}
+          privacyBlur={state.settings.privacyBlur}
+          onAddMemory={handleAddMemory}
+          onUpdateMemory={handleUpdateMemory}
           onDeleteMemory={(id) =>
             setState((prev) => ({
               ...prev,
               memories: prev.memories.filter((m) => m.id !== id),
             }))
           }
-          onAddMemoryPrompt={() => {
-            setPrompt('Lembra que ');
-            promptInputRef.current?.focus();
+        />
+      );
+    }
+    if (activeSection === 'tasks') {
+      return (
+        <TasksView
+          accent={accent}
+          tasks={state.tasks}
+          todoistConfigured={Boolean(state.settings.todoistToken.trim())}
+          privacyBlur={state.settings.privacyBlur}
+          onAddTask={handleAddTask}
+          onToggleTask={handleToggleTask}
+          onCyclePriority={handleCycleTaskPriority}
+          onDeleteTask={(id) =>
+            setState((prev) => ({
+              ...prev,
+              tasks: prev.tasks.filter((t) => t.id !== id),
+            }))
+          }
+          onSyncTodoist={() => void handleSyncTodoist()}
+        />
+      );
+    }
+    if (activeSection === 'reminders') {
+      return (
+        <RemindersSection
+          accent={accent}
+          reminders={state.reminders}
+          calendarEvents={calendarEvents}
+          privacyBlur={state.settings.privacyBlur}
+          onAddReminder={(item) =>
+            setState((prev) => ({
+              ...prev,
+              reminders: [{ ...item, id: `rem-${Date.now()}`, done: false }, ...prev.reminders],
+            }))
+          }
+          onToggleReminderDone={(id) =>
+            setState((prev) => ({
+              ...prev,
+              reminders: prev.reminders.map((r) => (r.id === id ? { ...r, done: !r.done } : r)),
+            }))
+          }
+          onSnoozeReminder={(id, mins) => {
+            setState((prev) => ({
+              ...prev,
+              reminders: prev.reminders.map((r) =>
+                r.id === id ? { ...r, triggerAt: Date.now() + mins * 60_000, done: false } : r
+              ),
+            }));
+            showFeedback(`Adiado +${mins} min.`, { tag: 'Lembrete' });
           }}
-          onClearChat={() => setState((prev) => ({ ...prev, messages: [] }))}
+          onDeleteReminder={(id) =>
+            setState((prev) => ({
+              ...prev,
+              reminders: prev.reminders.filter((r) => r.id !== id),
+            }))
+          }
+          onRefreshCalendar={() => void refreshCalendar()}
+          onStatusFeedback={(m) => showFeedback(m, { tag: 'Lembrete' })}
+        />
+      );
+    }
+    if (activeSection === 'habits') {
+      return (
+        <HabitsSection
+          accent={accent}
+          habits={state.habits}
+          onIncrementHabit={(id) => {
+            setState((prev) => ({
+              ...prev,
+              habits: prev.habits.map((h) =>
+                h.id === id ? { ...h, current: h.current >= h.target ? 0 : h.current + 1 } : h
+              ),
+            }));
+            awardXp(5);
+          }}
+          onDecrementHabit={(id) =>
+            setState((prev) => ({
+              ...prev,
+              habits: prev.habits.map((h) =>
+                h.id === id ? { ...h, current: Math.max(0, h.current - 1) } : h
+              ),
+            }))
+          }
+          onResetHabits={() => {
+            setState((prev) => ({
+              ...prev,
+              habits: prev.habits.map((h) => ({ ...h, current: 0 })),
+            }));
+            showFeedback('Hábitos do dia zerados.', { tag: 'Hábitos' });
+          }}
+          onAddHabit={handleAddHabit}
+          onDeleteHabit={handleDeleteHabit}
+        />
+      );
+    }
+    if (activeSection === 'timers') {
+      return (
+        <TimersSection
+          accent={accent}
+          activeTimer={activeTimer}
+          onStartTimer={(label, seconds) => {
+            setActiveTimer({
+              label,
+              totalSeconds: seconds,
+              remainingSeconds: seconds,
+              running: true,
+            });
+            showFeedback(`${label} iniciado.`, { tag: 'Timer' });
+          }}
+          onAdjustTimer={(delta) =>
+            setActiveTimer((curr) => {
+              if (!curr) return null;
+              const nextRem = Math.max(10, curr.remainingSeconds + delta);
+              return {
+                ...curr,
+                remainingSeconds: nextRem,
+                totalSeconds: Math.max(curr.totalSeconds, nextRem),
+              };
+            })
+          }
+          onToggleTimerRunning={() =>
+            setActiveTimer((curr) => (curr ? { ...curr, running: !curr.running } : null))
+          }
+          onClearTimer={() => setActiveTimer(null)}
+          onOpenFocusHud={() => setHudOpen(true)}
+        />
+      );
+    }
+    if (activeSection === 'music') {
+      return (
+        <MusicSection
+          accent={accent}
+          nowPlaying={nowPlaying}
+          onMediaAction={handleMediaAction}
+          onLaunchTarget={async (target) => {
+            const res = await desktopBridge.openTarget(target);
+            showFeedback(res.message, { tag: 'Música' });
+          }}
+          onStatusFeedback={(m) => showFeedback(m, { tag: 'Áudio' })}
+        />
+      );
+    }
+    if (activeSection === 'clipboard') {
+      return (
+        <ClipboardSection
+          accent={accent}
+          clipboardHistory={state.clipboardHistory || []}
+          notes={state.notes}
+          fileTray={state.fileTray || []}
+          privacyBlur={state.settings.privacyBlur}
+          onPinClipboard={(id) =>
+            setState((prev) => ({
+              ...prev,
+              clipboardHistory: (prev.clipboardHistory || []).map((c) =>
+                c.id === id ? { ...c, pinned: !c.pinned } : c
+              ),
+            }))
+          }
+          onDeleteClipboard={(id) =>
+            setState((prev) => ({
+              ...prev,
+              clipboardHistory: (prev.clipboardHistory || []).filter((c) => c.id !== id),
+            }))
+          }
+          onClearClipboard={() =>
+            setState((prev) => ({
+              ...prev,
+              clipboardHistory: (prev.clipboardHistory || []).filter((c) => c.pinned),
+            }))
+          }
+          onAddNote={(text) =>
+            setState((prev) => ({
+              ...prev,
+              notes: [{ id: `note-${Date.now()}`, text, createdAt: Date.now() }, ...prev.notes],
+            }))
+          }
+          onDeleteNote={(id) =>
+            setState((prev) => ({
+              ...prev,
+              notes: prev.notes.filter((n) => n.id !== id),
+            }))
+          }
+          onAddTrayFiles={(files) => void handleAddTrayFiles(files)}
+          onRemoveTrayFile={(id) =>
+            setState((prev) => ({
+              ...prev,
+              fileTray: (prev.fileTray || []).filter((f) => f.id !== id),
+            }))
+          }
+          onSendToChat={(p, atts) => {
+            setActiveSection('chat');
+            void executePrompt(p, atts);
+          }}
+          onStatusFeedback={(m) => showFeedback(m, { tag: 'Copiados' })}
+        />
+      );
+    }
+    if (activeSection === 'routines') {
+      return (
+        <RoutinesSection
+          accent={accent}
+          routines={state.routines}
+          macros={state.macros}
+          phrases={state.phrases}
+          whatsappPins={state.whatsappPins}
+          onAddRoutine={(routine) =>
+            setState((prev) => ({
+              ...prev,
+              routines: [{ ...routine, id: `rt-${Date.now()}` }, ...prev.routines],
+            }))
+          }
+          onDeleteRoutine={(id) =>
+            setState((prev) => ({
+              ...prev,
+              routines: prev.routines.filter((r) => r.id !== id),
+            }))
+          }
+          onRunRoutine={handleRunRoutine}
+          onAddMacro={(macro) =>
+            setState((prev) => ({
+              ...prev,
+              macros: [{ ...macro, id: `mac-${Date.now()}` }, ...prev.macros],
+            }))
+          }
+          onDeleteMacro={(id) =>
+            setState((prev) => ({
+              ...prev,
+              macros: prev.macros.filter((m) => m.id !== id),
+            }))
+          }
+          onAddPhrase={(phrase) =>
+            setState((prev) => ({
+              ...prev,
+              phrases: [{ ...phrase, id: `phr-${Date.now()}` }, ...prev.phrases],
+            }))
+          }
+          onDeletePhrase={(id) =>
+            setState((prev) => ({
+              ...prev,
+              phrases: prev.phrases.filter((p) => p.id !== id),
+            }))
+          }
+          onAddWhatsAppPin={(item) =>
+            setState((prev) => ({
+              ...prev,
+              whatsappPins: [{ ...item, id: `wp-${Date.now()}` }, ...prev.whatsappPins],
+            }))
+          }
+          onDeleteWhatsAppPin={(id) =>
+            setState((prev) => ({
+              ...prev,
+              whatsappPins: prev.whatsappPins.filter((p) => p.id !== id),
+            }))
+          }
+          onStatusFeedback={(m) => showFeedback(m, { tag: 'Rotina' })}
         />
       );
     }
@@ -1660,12 +2378,14 @@ export function App() {
       return (
         <SystemView
           accent={accent}
+          mascot={mascot}
           telemetry={telemetry}
           cpuHistory={cpuHistory}
           ramHistory={ramHistory}
           gameModeActive={state.settings.gameModeActive}
           onToggleGameMode={(active) => void handleToggleGameMode(active)}
           onRefresh={() => void refreshTelemetry()}
+          onNavigate={(tab) => setActiveSection(tab)}
           onStatusFeedback={(m) => showFeedback(m, { tag: 'Sistema' })}
         />
       );
@@ -1929,18 +2649,570 @@ export function App() {
     );
   }
 
-  /* ==================== MODE 2: KOBI-INSPIRED FULL DESKTOP WINDOW ==================== */
+  /* ==================== MODE 2: REFERENCE-INSPIRED FULL CONFIGURATION WINDOW ==================== */
   if (viewMode === 'window') {
     const aiLabel =
-      state.settings.ai.provider === 'local-rules'
-        ? 'Offline'
-        : state.settings.ai.provider === 'ollama'
-          ? `Ollama · ${state.settings.ai.ollamaModel || 'local'}`
-          : state.settings.ai.provider === 'nvidia'
-            ? 'NVIDIA NIM'
-            : state.settings.ai.provider === 'gemini'
-              ? 'Gemini'
-              : 'OpenAI';
+      state.settings.ai.provider === 'auto-free'
+        ? 'Automático grátis'
+        : state.settings.ai.provider === 'local-rules'
+          ? 'Offline'
+          : state.settings.ai.provider === 'ollama'
+            ? `Ollama · ${state.settings.ai.ollamaModel || 'local'}`
+            : state.settings.ai.provider === 'nvidia'
+              ? 'NVIDIA NIM'
+              : state.settings.ai.provider === 'gemini'
+                ? 'Gemini'
+                : state.settings.ai.provider === 'claude'
+                  ? 'Claude'
+                  : state.settings.ai.openaiBaseUrl.includes('groq')
+                  ? 'Groq'
+                  : 'OpenAI';
+
+    const currentWinMeta =
+      WINDOW_NAV_ITEMS.find((i) => i.id === windowSection) || WINDOW_NAV_ITEMS[0];
+
+    const normalizedQuery = settingsSearch
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+
+    const filteredNav = normalizedQuery
+      ? WINDOW_NAV_ITEMS.filter(
+          (item) =>
+            item.label
+              .toLowerCase()
+              .normalize('NFD')
+              .replace(/[\u0300-\u036f]/g, '')
+              .includes(normalizedQuery) || item.keywords.includes(normalizedQuery)
+        )
+      : WINDOW_NAV_ITEMS;
+
+    const renderNavGroup = (group: WindowNavItem['group'], heading?: string) => {
+      const items = filteredNav.filter((i) => i.group === group);
+      if (items.length === 0) return null;
+      return (
+        <div className="space-y-0.5">
+          {heading && (
+            <div className="px-2.5 pb-1 pt-2 text-[10px] font-bold uppercase tracking-widest ink-4">
+              {heading}
+            </div>
+          )}
+          {items.map((item) => {
+            const Icon = item.icon;
+            const active = windowSection === item.id;
+            const badge =
+              item.id === 'routines' && openTasksCount + activeRemindersCount > 0
+                ? String(openTasksCount + activeRemindersCount)
+                : item.id === 'system' && telemetry
+                  ? `${telemetry.cpu}%`
+                  : null;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                onClick={() => setWindowSection(item.id)}
+                className={cn(
+                  'novva-press flex w-full items-center gap-2.5 rounded-xl border px-2.5 py-1.5 text-left text-xs font-semibold transition-colors',
+                  active
+                    ? 'border-hairline-strong surface-raised ink-1'
+                    : 'border-transparent ink-2 hover:bg-white/[0.04] hover-ink-1'
+                )}
+              >
+                <Icon
+                  className={cn(
+                    'size-4 shrink-0',
+                    active ? accent.text : 'ink-3'
+                  )}
+                />
+                <span className="flex-1 truncate">{item.label}</span>
+                {badge !== null && (
+                  <span className="rounded-full border border-hairline surface-inset px-1.5 py-0.5 font-mono text-[10px] font-semibold ink-2 tabular-nums">
+                    {badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      );
+    };
+
+    const renderWindowStage = () => {
+      if (windowSection === 'home') {
+        return (
+          <WindowHomeView
+            accent={accent}
+            settings={state.settings}
+            mood={mood}
+            xp={state.xp}
+            telemetry={telemetry}
+            openTasksCount={openTasksCount}
+            activeRemindersCount={activeRemindersCount}
+            routinesCount={state.routines.length}
+            shortcutsCount={(state.customShortcuts || []).length}
+            listening={listening}
+            onNavigate={(sec) => setWindowSection(sec)}
+            onToggleVoice={toggleVoice}
+            onRunSamplePrompt={(cmd) => {
+              setWindowSection('chat');
+              void executePrompt(cmd);
+            }}
+          />
+        );
+      }
+      if (windowSection === 'personalize') {
+        return (
+          <CustomizeView
+            mode="personalize"
+            accent={accent}
+            settings={state.settings}
+            xp={state.xp}
+            clockText={clockText}
+            clockWithSecondsText={clockWithSecondsText}
+            dateShortText={dateText}
+            telemetry={telemetry}
+            weather={weather}
+            quotes={quotes}
+            nowPlaying={nowPlaying}
+            openTasksCount={openTasksCount}
+            tasks={state.tasks}
+            activeTimer={activeTimer}
+            onUpdate={(next) => setState((prev) => ({ ...prev, settings: next }))}
+            onStatusFeedback={(m) => showFeedback(m, { tag: 'Visual' })}
+          />
+        );
+      }
+      if (windowSection === 'notch') {
+        return (
+          <CustomizeView
+            mode="notch"
+            accent={accent}
+            settings={state.settings}
+            xp={state.xp}
+            clockText={clockText}
+            clockWithSecondsText={clockWithSecondsText}
+            dateShortText={dateText}
+            telemetry={telemetry}
+            weather={weather}
+            quotes={quotes}
+            nowPlaying={nowPlaying}
+            openTasksCount={openTasksCount}
+            tasks={state.tasks}
+            activeTimer={activeTimer}
+            onUpdate={(next) => setState((prev) => ({ ...prev, settings: next }))}
+            onStatusFeedback={(m) => showFeedback(m, { tag: 'Entalho' })}
+          />
+        );
+      }
+      if (windowSection === 'brain') {
+        return (
+          <BrainView
+            accent={accent}
+            settings={state.settings}
+            onUpdate={(next) => setState((prev) => ({ ...prev, settings: next }))}
+            onStatusFeedback={(m) => showFeedback(m, { tag: 'Cérebro' })}
+          />
+        );
+      }
+      if (windowSection === 'functions') {
+        return (
+          <FunctionsView
+            accent={accent}
+            assistantName={assistantName}
+            shortcuts={state.customShortcuts || []}
+            routines={state.routines}
+            onAddShortcut={(name, target) =>
+              setState((prev) => ({
+                ...prev,
+                customShortcuts: [
+                  { id: `sc-${Date.now()}`, name, target, createdAt: Date.now() },
+                  ...(prev.customShortcuts || []),
+                ],
+              }))
+            }
+            onDeleteShortcut={(id) =>
+              setState((prev) => ({
+                ...prev,
+                customShortcuts: (prev.customShortcuts || []).filter((s) => s.id !== id),
+              }))
+            }
+            onAddRoutine={(routine) =>
+              setState((prev) => ({
+                ...prev,
+                routines: [{ ...routine, id: `rt-${Date.now()}` }, ...prev.routines],
+              }))
+            }
+            onDeleteRoutine={(id) =>
+              setState((prev) => ({
+                ...prev,
+                routines: prev.routines.filter((r) => r.id !== id),
+              }))
+            }
+            onRunRoutine={handleRunRoutine}
+            onRunCommand={(cmd) => {
+              setWindowSection('chat');
+              void executePrompt(cmd);
+            }}
+            onStatusFeedback={(m) => showFeedback(m, { tag: 'Funções' })}
+          />
+        );
+      }
+      if (windowSection === 'voice') {
+        return (
+          <SettingsView
+            lockedTab="general"
+            accent={accent}
+            settings={state.settings}
+            webhooks={state.webhooks}
+            updateState={updateState}
+            onAddWebhook={(item) =>
+              setState((prev) => ({
+                ...prev,
+                webhooks: [{ ...item, id: `wh-${Date.now()}` }, ...prev.webhooks],
+              }))
+            }
+            onDeleteWebhook={(id) =>
+              setState((prev) => ({
+                ...prev,
+                webhooks: prev.webhooks.filter((w) => w.id !== id),
+              }))
+            }
+            onCheckUpdates={async () => {
+              const res = await desktopBridge.checkForUpdates(state.settings.updateSource);
+              setUpdateState(res);
+              if (res.message) showFeedback(res.message, { tag: 'Update' });
+            }}
+            onPickLocalUpdate={async () => {
+              const res = await desktopBridge.pickLocalUpdate();
+              setUpdateState(res);
+              if (res.message) showFeedback(res.message, { tag: 'Update' });
+            }}
+            onDownloadUpdate={async () => {
+              const res = await desktopBridge.downloadUpdate();
+              setUpdateState(res);
+            }}
+            onInstallUpdate={() => {
+              void desktopBridge.installUpdate();
+            }}
+            onUpdate={(next) => setState((prev) => ({ ...prev, settings: next }))}
+            onStatusFeedback={(m) => showFeedback(m, { tag: 'Voz' })}
+          />
+        );
+      }
+      if (windowSection === 'connections') {
+        return (
+          <SettingsView
+            lockedTab="integrations"
+            accent={accent}
+            settings={state.settings}
+            webhooks={state.webhooks}
+            updateState={updateState}
+            onAddWebhook={(item) =>
+              setState((prev) => ({
+                ...prev,
+                webhooks: [{ ...item, id: `wh-${Date.now()}` }, ...prev.webhooks],
+              }))
+            }
+            onDeleteWebhook={(id) =>
+              setState((prev) => ({
+                ...prev,
+                webhooks: prev.webhooks.filter((w) => w.id !== id),
+              }))
+            }
+            onCheckUpdates={async () => {
+              const res = await desktopBridge.checkForUpdates(state.settings.updateSource);
+              setUpdateState(res);
+              if (res.message) showFeedback(res.message, { tag: 'Update' });
+            }}
+            onPickLocalUpdate={async () => {
+              const res = await desktopBridge.pickLocalUpdate();
+              setUpdateState(res);
+              if (res.message) showFeedback(res.message, { tag: 'Update' });
+            }}
+            onDownloadUpdate={async () => {
+              const res = await desktopBridge.downloadUpdate();
+              setUpdateState(res);
+            }}
+            onInstallUpdate={() => {
+              void desktopBridge.installUpdate();
+            }}
+            onUpdate={(next) => setState((prev) => ({ ...prev, settings: next }))}
+            onStatusFeedback={(m) => showFeedback(m, { tag: 'Conexões' })}
+          />
+        );
+      }
+      if (windowSection === 'chat') {
+        return (
+          <ChatView
+            accent={accent}
+            assistantName={assistantName}
+            mascot={mascot}
+            mood={mood}
+            messages={state.messages}
+            streamingReply={streamingReply}
+            memories={state.memories}
+            privacyBlur={state.settings.privacyBlur}
+            prompt={prompt}
+            attachments={pendingAttachments}
+            listening={listening}
+            micLevel={micLevel}
+            inputRef={promptInputRef}
+            onPromptChange={setPrompt}
+            onAddAttachments={(items) =>
+              setPendingAttachments((prev) => [...prev, ...items].slice(0, 4))
+            }
+            onRemoveAttachment={(id) =>
+              setPendingAttachments((prev) => prev.filter((a) => a.id !== id))
+            }
+            onSubmitPrompt={handlePromptSubmit}
+            onToggleVoice={toggleVoice}
+            onQuickPrompt={(p) => void executePrompt(p)}
+            onConfirmWhatsApp={(id, draft) => void handleConfirmWhatsApp(id, draft)}
+            onClearChat={() => setState((prev) => ({ ...prev, messages: [] }))}
+          />
+        );
+      }
+      if (windowSection === 'memory') {
+        return (
+          <MemoryView
+            accent={accent}
+            userName={state.settings.userName || 'Você'}
+            memories={state.memories}
+            privacyBlur={state.settings.privacyBlur}
+            onAddMemory={handleAddMemory}
+            onUpdateMemory={handleUpdateMemory}
+            onDeleteMemory={(id) =>
+              setState((prev) => ({
+                ...prev,
+                memories: prev.memories.filter((m) => m.id !== id),
+              }))
+            }
+          />
+        );
+      }
+      if (windowSection === 'tasks') {
+        return (
+          <TasksView
+            accent={accent}
+            tasks={state.tasks}
+            todoistConfigured={Boolean(state.settings.todoistToken.trim())}
+            privacyBlur={state.settings.privacyBlur}
+            onAddTask={handleAddTask}
+            onToggleTask={handleToggleTask}
+            onCyclePriority={handleCycleTaskPriority}
+            onDeleteTask={(id) =>
+              setState((prev) => ({
+                ...prev,
+                tasks: prev.tasks.filter((t) => t.id !== id),
+              }))
+            }
+            onSyncTodoist={() => void handleSyncTodoist()}
+          />
+        );
+      }
+      if (windowSection === 'system') {
+        return (
+          <SystemView
+            accent={accent}
+            mascot={mascot}
+            telemetry={telemetry}
+            cpuHistory={cpuHistory}
+            ramHistory={ramHistory}
+            gameModeActive={state.settings.gameModeActive}
+            onToggleGameMode={(active) => void handleToggleGameMode(active)}
+            onRefresh={() => void refreshTelemetry()}
+            onNavigate={(tab) => setWindowSection(tab === 'tasks' ? 'tasks' : 'studio')}
+            onStatusFeedback={(m) => showFeedback(m, { tag: 'Sistema' })}
+          />
+        );
+      }
+      if (windowSection === 'routines') {
+        return (
+          <WorkspaceView
+            accent={accent}
+            tasks={state.tasks}
+            reminders={state.reminders}
+            notes={state.notes}
+            macros={state.macros}
+            phrases={state.phrases}
+            routines={state.routines}
+            whatsappPins={state.whatsappPins}
+            clipboardHistory={state.clipboardHistory || []}
+            fileTray={state.fileTray || []}
+            calendarEvents={calendarEvents}
+            calendarConfigured={Boolean(state.settings.calendarIcsUrl?.trim())}
+            imapConfig={state.settings.imap}
+            todoistConfigured={Boolean(state.settings.todoistToken.trim())}
+            activeTimer={activeTimer}
+            privacyBlur={state.settings.privacyBlur}
+            onAddTask={handleAddTask}
+            onToggleTask={handleToggleTask}
+            onDeleteTask={(id) =>
+              setState((prev) => ({
+                ...prev,
+                tasks: prev.tasks.filter((t) => t.id !== id),
+              }))
+            }
+            onAddReminder={(item) =>
+              setState((prev) => ({
+                ...prev,
+                reminders: [{ ...item, id: `rem-${Date.now()}`, done: false }, ...prev.reminders],
+              }))
+            }
+            onDeleteReminder={(id) =>
+              setState((prev) => ({
+                ...prev,
+                reminders: prev.reminders.filter((r) => r.id !== id),
+              }))
+            }
+            onSyncTodoist={() => void handleSyncTodoist()}
+            onRefreshCalendar={() => void refreshCalendar()}
+            onAddNote={(text) =>
+              setState((prev) => ({
+                ...prev,
+                notes: [{ id: `note-${Date.now()}`, text, createdAt: Date.now() }, ...prev.notes],
+              }))
+            }
+            onDeleteNote={(id) =>
+              setState((prev) => ({
+                ...prev,
+                notes: prev.notes.filter((n) => n.id !== id),
+              }))
+            }
+            onPinClipboard={(id) =>
+              setState((prev) => ({
+                ...prev,
+                clipboardHistory: (prev.clipboardHistory || []).map((c) =>
+                  c.id === id ? { ...c, pinned: !c.pinned } : c
+                ),
+              }))
+            }
+            onDeleteClipboard={(id) =>
+              setState((prev) => ({
+                ...prev,
+                clipboardHistory: (prev.clipboardHistory || []).filter((c) => c.id !== id),
+              }))
+            }
+            onClearClipboard={() =>
+              setState((prev) => ({
+                ...prev,
+                clipboardHistory: (prev.clipboardHistory || []).filter((c) => c.pinned),
+              }))
+            }
+            onAddTrayFiles={(files) => void handleAddTrayFiles(files)}
+            onRemoveTrayFile={(id) =>
+              setState((prev) => ({
+                ...prev,
+                fileTray: (prev.fileTray || []).filter((f) => f.id !== id),
+              }))
+            }
+            onSendToChat={(p, atts) => {
+              setWindowSection('chat');
+              void executePrompt(p, atts);
+            }}
+            onAddMacro={(macro) =>
+              setState((prev) => ({
+                ...prev,
+                macros: [{ ...macro, id: `mac-${Date.now()}` }, ...prev.macros],
+              }))
+            }
+            onDeleteMacro={(id) =>
+              setState((prev) => ({
+                ...prev,
+                macros: prev.macros.filter((m) => m.id !== id),
+              }))
+            }
+            onAddPhrase={(phrase) =>
+              setState((prev) => ({
+                ...prev,
+                phrases: [{ ...phrase, id: `phr-${Date.now()}` }, ...prev.phrases],
+              }))
+            }
+            onDeletePhrase={(id) =>
+              setState((prev) => ({
+                ...prev,
+                phrases: prev.phrases.filter((p) => p.id !== id),
+              }))
+            }
+            onAddRoutine={(routine) =>
+              setState((prev) => ({
+                ...prev,
+                routines: [{ ...routine, id: `rt-${Date.now()}` }, ...prev.routines],
+              }))
+            }
+            onDeleteRoutine={(id) =>
+              setState((prev) => ({
+                ...prev,
+                routines: prev.routines.filter((r) => r.id !== id),
+              }))
+            }
+            onRunRoutine={handleRunRoutine}
+            onAddWhatsAppPin={(item) =>
+              setState((prev) => ({
+                ...prev,
+                whatsappPins: [{ ...item, id: `wp-${Date.now()}` }, ...prev.whatsappPins],
+              }))
+            }
+            onDeleteWhatsAppPin={(id) =>
+              setState((prev) => ({
+                ...prev,
+                whatsappPins: prev.whatsappPins.filter((p) => p.id !== id),
+              }))
+            }
+            onStartTimer={(label, seconds) => {
+              setActiveTimer({
+                label,
+                totalSeconds: seconds,
+                remainingSeconds: seconds,
+                running: true,
+              });
+              showFeedback(`${label} iniciado.`, { tag: 'Timer' });
+            }}
+            onToggleTimerRunning={() =>
+              setActiveTimer((curr) => (curr ? { ...curr, running: !curr.running } : null))
+            }
+            onClearTimer={() => setActiveTimer(null)}
+            onStatusFeedback={(m) => showFeedback(m)}
+          />
+        );
+      }
+      return (
+        <StudioView
+          accent={accent}
+          translateSeed={translateSeed}
+          downloadSeed={downloadSeed}
+          cliSeed={cliSeed}
+          recording={recording}
+          recordingSeconds={recordingSeconds}
+          snakeBest={state.snakeBest}
+          reflexBestMs={state.reflexBestMs}
+          onSnakeBest={(score) =>
+            setState((prev) => ({
+              ...prev,
+              snakeBest: Math.max(prev.snakeBest || 0, score),
+            }))
+          }
+          onReflexBest={(ms) =>
+            setState((prev) => ({
+              ...prev,
+              reflexBestMs: prev.reflexBestMs === null ? ms : Math.min(prev.reflexBestMs, ms),
+            }))
+          }
+          onStartRecording={(opts) => void handleStartRecording(opts)}
+          onStopRecording={handleStopRecording}
+          onCliStatusChange={setCliStatus}
+          onAskAiFromMeeting={(p) => {
+            setWindowSection('chat');
+            void executePrompt(p);
+          }}
+          onStatusFeedback={(m) => showFeedback(m, { tag: 'Estúdio' })}
+        />
+      );
+    };
+
+    const CurrentWinIcon = currentWinMeta.icon;
 
     return (
       <MotionConfig reducedMotion="user">
@@ -1955,13 +3227,13 @@ export function App() {
                   accent={accent}
                   mascot={mascot}
                   assistantName={assistantName}
-                  caption="Abrindo espaço de trabalho..."
+                  caption="Abrindo central de configurações..."
                 />
               )}
             </AnimatePresence>
 
-            {/* Minimal Kobi Frameless Draggable Titlebar */}
-            <header className="novva-drag flex h-10 shrink-0 items-center justify-between border-b border-hairline bg-[#06060b] px-3.5">
+            {/* Minimal Frameless Draggable Titlebar */}
+            <header className="novva-drag flex h-10 shrink-0 items-center justify-between border-b border-hairline surface-inset px-3.5">
               <div className="novva-no-drag flex min-w-0 items-center gap-2">
                 {nowPlaying ? (
                   <div className="flex min-w-0 items-center gap-2 rounded-full border border-hairline surface-inset py-0.5 pl-1 pr-2">
@@ -2014,7 +3286,7 @@ export function App() {
                 {telemetry && (
                   <button
                     type="button"
-                    onClick={() => setActiveSection('system')}
+                    onClick={() => setWindowSection('system')}
                     className="hidden rounded-full border border-hairline surface-inset px-2 py-0.5 font-mono text-[10px] ink-3 hover:border-hairline-strong hover-ink-1 tabular-nums md:inline-flex"
                   >
                     CPU {telemetry.cpu}% · RAM {telemetry.ramUsedGB}G · Nota{' '}
@@ -2113,151 +3385,68 @@ export function App() {
               </AnimatePresence>
             </div>
 
-            {/* Spacious Kobi Night-Desk Body */}
-            <div className="grid min-h-0 flex-1 grid-cols-[238px_1fr]">
-              {/* Kobi Signature Left Sidebar */}
-              <aside className="flex min-h-0 flex-col justify-between border-r border-hairline bg-[#080911] p-3.5">
-                <div className="min-h-0 space-y-3.5 overflow-y-auto pr-0.5">
-                  {/* Hero Living Mascot Card with subtle ambient glow */}
+            {/* Reference-style Sidebar + Main Configuration Canvas */}
+            <div className="grid min-h-0 min-w-0 flex-1 grid-cols-[232px_minmax(0,1fr)] overflow-hidden">
+              <aside className="flex min-h-0 flex-col justify-between border-r border-hairline surface-inset p-3">
+                <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden">
+                  {/* Compact Assistant Identity Header */}
                   <button
                     type="button"
-                    onClick={() => setActiveSection('customize')}
-                    className="bento-card novva-press focus-ring group relative flex w-full items-center gap-3 overflow-hidden rounded-2xl border border-hairline p-3 text-left hover:border-hairline-strong"
+                    onClick={() => setWindowSection('personalize')}
+                    className="novva-press flex shrink-0 items-center gap-2.5 rounded-xl px-1.5 py-1 text-left hover:bg-white/[0.04]"
                   >
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute -right-6 -top-6 size-24 rounded-full opacity-20 blur-2xl"
-                      style={{ backgroundColor: accent.hex }}
-                    />
-                    <div className="relative flex size-12 shrink-0 items-center justify-center rounded-2xl border border-hairline bg-[#050508]">
-                      <NovvaMascot mood={mood} config={mascot} size={40} />
+                    <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-hairline surface-bezel">
+                      <NovvaMascot mood={mood} config={mascot} size={30} />
                     </div>
-                    <div className="relative min-w-0 flex-1">
+                    <div className="min-w-0 flex-1">
                       <div className="truncate font-display text-sm font-extrabold ink-1">
                         {assistantName}
                       </div>
-                      <div className="mt-0.5 flex items-center gap-1.5 text-[10px] font-medium ink-3">
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium ink-3">
                         <span className={cn('size-1.5 rounded-full', accent.dot)} />
                         <span className="truncate">{MASCOT_MOOD_LABELS[mood]}</span>
-                      </div>
-                      <div className="mt-1.5 flex items-center gap-1.5">
-                        <span className={cn('font-mono text-[10px] font-bold tabular-nums', accent.text)}>
-                          Nv {level}
-                        </span>
-                        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-track">
-                          <div
-                            className={cn('h-full rounded-full transition-[width] duration-300', accent.dot)}
-                            style={{ width: `${levelPct}%` }}
-                          />
-                        </div>
                       </div>
                     </div>
                   </button>
 
-                  {/* Kobi Vertical Pill Navigation */}
-                  <nav className="space-y-1" aria-label="Navegação principal">
-                    {SIDEBAR_ITEMS.map((item) => {
-                      const Icon = item.icon;
-                      const active = activeSection === item.id;
-                      const badge =
-                        item.id === 'workspace' && openTasksCount + activeRemindersCount > 0
-                          ? String(openTasksCount + activeRemindersCount)
-                          : item.id === 'system' && telemetry
-                            ? `${telemetry.cpu}%`
-                            : null;
-                      const showLiveMusicDot = item.id === 'now' && nowPlaying?.isPlaying;
+                  {/* Search Configuration Input — identical to reference videos */}
+                  <div className="focus-within-ring flex shrink-0 items-center gap-2 rounded-xl border border-hairline surface-panel px-2.5 py-1.5">
+                    <Search className="size-3.5 shrink-0 ink-4" />
+                    <input
+                      type="text"
+                      aria-label="Buscar configuração"
+                      value={settingsSearch}
+                      onChange={(e) => setSettingsSearch(e.target.value)}
+                      placeholder="Buscar configuração..."
+                      className="min-w-0 flex-1 bg-transparent text-xs ink-1 placeholder:opacity-45 focus:outline-none"
+                    />
+                    {settingsSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setSettingsSearch('')}
+                        aria-label="Limpar busca"
+                        className="ink-4 hover-ink-1"
+                      >
+                        <X className="size-3" />
+                      </button>
+                    )}
+                  </div>
 
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => setActiveSection(item.id)}
-                          className={cn(
-                            'novva-press focus-ring relative flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs font-semibold transition-colors',
-                            active
-                              ? cn(accent.border, accent.bgSoft, accent.text)
-                              : 'border-transparent ink-2 hover:bg-white/[0.04] hover-ink-1'
-                          )}
-                        >
-                          <Icon className="size-4 shrink-0" />
-                          <span className="flex-1 truncate">{item.label}</span>
-                          {showLiveMusicDot && (
-                            <span
-                              title={`Tocando: ${nowPlaying?.title}`}
-                              className="size-1.5 shrink-0 animate-pulse rounded-full bg-[#1DB954]"
-                            />
-                          )}
-                          {badge !== null && (
-                            <span className="rounded-full border border-hairline surface-inset px-1.5 py-0.5 font-mono text-[10px] font-semibold ink-2 tabular-nums">
-                              {badge}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
+                  {/* Categorized Navigation */}
+                  <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5" aria-label="Navegação de configurações">
+                    {renderNavGroup('main')}
+                    {renderNavGroup('assistant', 'Assistente')}
+                    {renderNavGroup('system', 'Sistema e conexões')}
+                    {filteredNav.length === 0 && (
+                      <div className="px-2 py-4 text-center text-[11px] ink-4">
+                        Nenhuma seção encontrada.
+                      </div>
+                    )}
                   </nav>
                 </div>
 
-                {/* Kobi-inspired Mini Style Switcher + Quick Controls */}
-                <div className="mt-3 shrink-0 space-y-2.5 border-t border-hairline pt-3">
-                  <div className="rounded-2xl border border-hairline surface-inset p-2">
-                    <div className="mb-1.5 flex items-center justify-between px-0.5">
-                      <span className="text-[10px] font-semibold uppercase tracking-wider ink-3">
-                        Visual da tela Agora
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {(
-                        [
-                          { id: 'classic' as const, label: 'Clássico' },
-                          { id: 'columns' as const, label: 'Colunas' },
-                        ]
-                      ).map((opt) => {
-                        const on = bar.layout === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => {
-                              setState((prev) => ({
-                                ...prev,
-                                settings: {
-                                  ...prev.settings,
-                                  bar: { ...prev.settings.bar, layout: opt.id },
-                                },
-                              }));
-                              setActiveSection('now');
-                            }}
-                            className={cn(
-                              'novva-press focus-ring flex flex-col items-center gap-1 rounded-xl border py-1.5 text-[10px] font-semibold',
-                              on
-                                ? cn(accent.border, accent.bgSoft, accent.text)
-                                : 'border-hairline surface-panel ink-3 hover:border-hairline-strong hover-ink-1'
-                            )}
-                          >
-                            {/* Miniature wireframe icon like Kobi */}
-                            <span className="flex h-3.5 w-8 items-center justify-center gap-0.5">
-                              {opt.id === 'classic' ? (
-                                <>
-                                  <span className="h-full w-3 rounded-[2px] bg-current opacity-40" />
-                                  <span className="h-full w-4 rounded-[2px] bg-current opacity-70" />
-                                </>
-                              ) : (
-                                <>
-                                  <span className="h-full flex-1 rounded-[2px] bg-current opacity-45" />
-                                  <span className="h-full flex-1 rounded-[2px] bg-current opacity-60" />
-                                  <span className="h-full flex-1 rounded-[2px] bg-current opacity-45" />
-                                  <span className="h-full flex-1 rounded-[2px] bg-current opacity-60" />
-                                </>
-                              )}
-                            </span>
-                            <span>{opt.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
+                {/* Quiet Footer Tip + Quick Actions */}
+                <div className="mt-2 shrink-0 space-y-2 border-t border-hairline pt-2.5">
                   <div className="flex items-center justify-between gap-1">
                     <IconAction
                       size="xs"
@@ -2283,96 +3472,94 @@ export function App() {
                     </IconAction>
                     <IconAction
                       size="xs"
-                      label="Modo Foco / J.A.R.V.I.S. (Alt+J)"
+                      label="Modo Foco (Alt+J)"
                       onClick={() => setHudOpen(true)}
                       accent={accent}
                     >
                       <Maximize2 className="size-3.5" />
                     </IconAction>
                   </div>
+                  <div className="px-1 text-[10px] ink-4">
+                    Dica: <span className="font-mono ink-3">Alt+Space</span> abre no topo
+                  </div>
                 </div>
               </aside>
 
-              {/* Main Kobi Night-Desk Canvas */}
-              <main className="flex min-h-0 flex-col bg-[#050509] px-6 pb-3.5 pt-5">
-                <div className="flex shrink-0 flex-wrap items-center justify-between gap-4">
-                  <div>
-                    <h1 className="font-display text-2xl font-extrabold tracking-tight ink-1">
-                      {currentMeta.label}
-                    </h1>
-                    <p className="text-xs ink-3">{currentMeta.subtitle}</p>
-                  </div>
+              {/* Main Configuration Stage */}
+              <main className="flex min-h-0 min-w-0 flex-col overflow-hidden surface-bezel px-6 pb-3.5 pt-5">
+                {windowSection !== 'home' && (
+                  <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-4">
+                    <div className="flex items-center gap-3">
+                      <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-hairline surface-panel ink-2">
+                        <CurrentWinIcon className={cn('size-5', accent.text)} />
+                      </span>
+                      <div>
+                        <h1 className="font-display text-2xl font-extrabold tracking-tight ink-1">
+                          {currentWinMeta.label}
+                        </h1>
+                        <p className="text-xs ink-3">{currentWinMeta.subtitle}</p>
+                      </div>
+                    </div>
 
-                  {/* Signature Kobi Pill Ask Bar (hidden on Conversa where composer sits at bottom) */}
-                  {activeSection !== 'chat' && (
-                    <form
-                      onSubmit={handlePromptSubmit}
-                      className="focus-within-ring flex w-full max-w-md items-center gap-2 rounded-full border border-hairline surface-panel py-1 pl-4 pr-1.5 shadow-sm"
-                    >
-                      <input
-                        ref={promptInputRef}
-                        type="text"
-                        value={prompt}
-                        onChange={(e) => setPrompt(e.target.value)}
-                        placeholder={`Diga ou digite um comando ao ${assistantName}...`}
-                        className="min-w-0 flex-1 bg-transparent text-xs ink-1 placeholder:opacity-50 focus:outline-none"
-                      />
-                      {listening && (
-                        <span className="inline-flex h-4 items-end gap-0.5 px-1">
-                          {[0.55, 1, 0.7].map((mult, idx) => (
-                            <span
-                              key={idx}
-                              className={cn('w-0.5 rounded-full transition-[height] duration-75', accent.dot)}
-                              style={{ height: `${Math.max(3, Math.round(3 + micLevel * 12 * mult))}px` }}
-                            />
-                          ))}
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={toggleVoice}
-                        aria-label={listening ? 'Parar escuta' : 'Falar comando'}
-                        className={cn(
-                          'novva-press flex size-8 shrink-0 items-center justify-center rounded-full shadow-xs',
-                          accent.bgSolid
-                        )}
+                    {windowSection !== 'chat' && (
+                      <form
+                        onSubmit={handlePromptSubmit}
+                        className="focus-within-ring flex w-full max-w-sm items-center gap-2 rounded-xl border border-hairline surface-panel py-1 pl-3.5 pr-1.5 shadow-sm"
                       >
-                        {listening ? <MicOff className="size-3.5" /> : <Mic className="size-3.5" />}
-                      </button>
-                      {prompt.trim() && (
+                        <input
+                          ref={promptInputRef}
+                          type="text"
+                          aria-label={`Falar ou digitar ao ${assistantName}`}
+                          value={prompt}
+                          onChange={(e) => setPrompt(e.target.value)}
+                          placeholder={`Falar ou digitar ao ${assistantName}...`}
+                          className="min-w-0 flex-1 bg-transparent text-xs ink-1 placeholder:opacity-50 focus:outline-none"
+                        />
                         <button
-                          type="submit"
-                          aria-label="Executar"
-                          className="novva-press flex size-8 shrink-0 items-center justify-center rounded-full control-contrast"
+                          type="button"
+                          onClick={toggleVoice}
+                          aria-label={listening ? 'Parar escuta' : 'Falar comando'}
+                          className={cn(
+                            'novva-press flex size-7 shrink-0 items-center justify-center rounded-full shadow-xs',
+                            accent.bgSolid
+                          )}
                         >
-                          <ArrowUp className="size-3.5" />
+                          {listening ? <MicOff className="size-3.5" /> : <Mic className="size-3.5" />}
                         </button>
-                      )}
-                    </form>
-                  )}
-                </div>
+                        {prompt.trim() && (
+                          <button
+                            type="submit"
+                            aria-label="Executar"
+                            className="novva-press flex size-7 shrink-0 items-center justify-center rounded-full control-contrast"
+                          >
+                            <ArrowUp className="size-3.5" />
+                          </button>
+                        )}
+                      </form>
+                    )}
+                  </div>
+                )}
 
-                {/* Fluid Bento View Stage */}
-                <div className="mt-4 min-h-0 flex-1">
+                <div className="min-h-0 min-w-0 flex-1">
                   <motion.div
-                    key={activeSection}
+                    key={windowSection}
                     initial={{ opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                    className="h-full"
+                    className="h-full min-w-0"
                   >
                     <Suspense fallback={<div className="h-full animate-pulse rounded-2xl surface-panel/40" />}>
-                      {renderActiveStage()}
+                      {renderWindowStage()}
                     </Suspense>
                   </motion.div>
                 </div>
 
-                {/* Quiet Kobi Status Footer */}
+                {/* Quiet Status Footer */}
                 <footer className="mt-3 flex shrink-0 items-center justify-between gap-3 border-t border-hairline pt-2.5 text-[10px] ink-4">
                   <div className="flex items-center gap-2 font-mono">
                     <button
                       type="button"
-                      onClick={() => setActiveSection('settings')}
+                      onClick={() => setWindowSection('brain')}
                       className="inline-flex items-center gap-1.5 rounded-full border border-hairline surface-inset px-2 py-0.5 ink-3 hover:border-hairline-strong hover-ink-1"
                     >
                       <span className={cn('size-1.5 rounded-full', accent.dot)} />
@@ -2385,7 +3572,7 @@ export function App() {
                     )}
                   </div>
                   <div className="hidden font-mono sm:block">
-                    Alt+Space ilha · Alt+A contexto IA · Alt+Q radial · Alt+J foco · Alt+Shift+B borrão
+                    Passe o mouse na ilha para widgets · Clique para painel · Alt+Space atalho
                   </div>
                 </footer>
               </main>
@@ -2440,109 +3627,53 @@ export function App() {
   const isCapsuleShape = shape === 'capsule';
   const expandedWidth = Math.max(480, Math.min(viewportWidth - 32, bar.expandedWidth));
 
-  const estimatedAutoWidth = useMemo(() => {
-    const active = bar.pillWidgets || DEFAULT_BAR_CONFIG.pillWidgets;
-    let total = 28;
-    let count = 0;
-    for (const id of active) {
-      if (id === 'mascot') {
-        total += Math.max(24, bar.collapsedHeight - 10);
-        count += 1;
-      } else if (id === 'brand') {
-        total += Math.min(92, Math.max(40, assistantName.length * 8 + 8));
-        count += 1;
-      } else if (id === 'media') {
-        if (!nowPlaying) continue;
-        total +=
-          bar.pillMediaStyle === 'cover-only'
-            ? 32
-            : bar.pillMediaStyle === 'full'
-              ? 196
-              : 136;
-        count += 1;
-      } else if (id === 'mediaControls') {
-        total += 74;
-        count += 1;
-      } else if (id === 'cpu') {
-        if (!telemetry) continue;
-        total += 48;
-        count += 1;
-      } else if (id === 'ram') {
-        if (!telemetry) continue;
-        total += 38;
-        count += 1;
-      } else if (id === 'gpu') {
-        if (!telemetry?.gpu?.tempC) continue;
-        total += 44;
-        count += 1;
-      } else if (id === 'tasks') {
-        total += 42;
-        count += 1;
-      } else if (id === 'weather') {
-        if (!weather) continue;
-        total += 46;
-        count += 1;
-      } else if (id === 'usd') {
-        if (!quotes) continue;
-        total += 56;
-        count += 1;
-      } else if (id === 'date') {
-        total += 82;
-        count += 1;
-      } else if (id === 'clock') {
-        total += bar.pillClockSeconds ? 66 : 44;
-        count += 1;
-      } else if (id === 'mic') {
-        total += 32;
-        count += 1;
-      }
-    }
-    if (bar.pillCustomText?.trim()) {
-      total += Math.min(126, bar.pillCustomText.trim().length * 7 + 24);
-      count += 1;
-    }
-    if (count > 1) total += (count - 1) * 10;
-    if (recording || activeTimer || listening) total += 66;
-    if (cliStatus?.running) total += 82;
-    if (upcomingMeeting?.meetingUrl) total += 76;
-    return Math.max(120, Math.min(viewportWidth - 36, Math.min(820, total)));
-  }, [
-    activeTimer,
-    assistantName.length,
-    bar.collapsedHeight,
-    bar.pillClockSeconds,
-    bar.pillCustomText,
-    bar.pillMediaStyle,
-    bar.pillWidgets,
-    cliStatus?.running,
-    listening,
-    nowPlaying,
-    quotes,
-    recording,
-    telemetry,
-    upcomingMeeting?.meetingUrl,
-    viewportWidth,
-    weather,
-  ]);
-
+  // Real DOM-measured collapsed width (measured via ResizeObserver inside CollapsedPillContent)
+  const fallbackPillWidth = Math.max(160, Math.min(viewportWidth - 36, bar.collapsedWidth));
   const collapsedWidth =
-    bar.pillAutoWidth !== false
-      ? estimatedAutoWidth
-      : Math.max(160, Math.min(viewportWidth - 36, bar.collapsedWidth));
+    listening && !expanded
+      ? Math.max(320, Math.min(viewportWidth - 36, 400))
+      : bar.pillAutoWidth !== false
+        ? Math.max(116, Math.min(viewportWidth - 32, Math.min(920, measuredPillWidth ?? fallbackPillWidth)))
+        : fallbackPillWidth;
+
+  // Smart Hover Preview width: auto-fits enfileirados (single horizontal row) or honors configured width in grid mode
+  const enabledHoverWidgets = (bar.hoverWidgets || []).filter((w) => w.enabled);
+  const isHoverRowLayout = (bar.hoverPreviewLayout || 'row') === 'row';
+  const idealRowWidth =
+    enabledHoverWidgets.length === 0
+      ? 420
+      : enabledHoverWidgets.reduce((acc, w) => acc + (w.size === 'wide' ? 248 : 176), 0) +
+        Math.max(0, enabledHoverWidgets.length - 1) * 8 +
+        32;
+
+  const previewWidth = isHoverRowLayout
+    ? Math.max(
+        420,
+        Math.min(viewportWidth - 28, Math.min(Math.max(bar.hoverPreviewWidth || 740, 880), idealRowWidth))
+      )
+    : Math.max(440, Math.min(viewportWidth - 32, bar.hoverPreviewWidth || 740));
+
+  const showHoverPreview = hoverPreviewOpen && !expanded && !listening;
+  const activeShellWidth = expanded
+    ? expandedWidth
+    : showHoverPreview
+      ? previewWidth
+      : collapsedWidth;
 
   const collapsedRadius = Math.min(bar.borderRadius, 20);
   const islandCollapsedRadius = Math.min(Math.max(bar.borderRadius - 8, 12), 16);
   const capsuleExpandedRadius = Math.min(bar.borderRadius + 8, 32);
+  const isOpenSurface = expanded || showHoverPreview;
 
   const shellRadius = isNotchShape
-    ? expanded
+    ? isOpenSurface
       ? `0px 0px ${bar.borderRadius}px ${bar.borderRadius}px`
       : `0px 0px ${collapsedRadius}px ${collapsedRadius}px`
     : isCapsuleShape
-      ? expanded
+      ? isOpenSurface
         ? `${capsuleExpandedRadius}px`
         : '999px'
-      : expanded
+      : isOpenSurface
         ? `${bar.borderRadius}px`
         : `${islandCollapsedRadius}px`;
 
@@ -2551,7 +3682,7 @@ export function App() {
     : isCapsuleShape
       ? Math.max(bar.topOffset, 12)
       : Math.max(bar.topOffset, 8);
-  const pillGlow = bar.pillGlowIntensity ?? 18;
+  const pillGlow = bar.pillGlowIntensity ?? 0;
 
   const alignClass =
     bar.position === 'top-left'
@@ -2572,15 +3703,18 @@ export function App() {
           )}
         >
           {/* Click-outside backdrop in browser preview */}
-          {!isDesktop && expanded && !hudOpen && !radialOpen && (
+          {!isDesktop && (expanded || showHoverPreview) && !hudOpen && !radialOpen && (
             <div
               className="fixed inset-0 z-10"
-              onClick={() => setExpanded(false)}
+              onClick={() => {
+                setExpanded(false);
+                setHoverPreviewOpen(false);
+              }}
               aria-hidden="true"
             />
           )}
 
-          {/* Top-docked Kobi Dynamic Island Shell (also accepts drag-and-drop files into File Tray!) */}
+          {/* Top-docked Dynamic Island Shell (hover = widgets preview, click = full panel) */}
           <div
             style={{ paddingTop: topPadding }}
             className="relative z-20 flex flex-col items-center"
@@ -2601,7 +3735,7 @@ export function App() {
           >
             <motion.div
               initial={false}
-              animate={{ width: expanded ? expandedWidth : collapsedWidth }}
+              animate={{ width: activeShellWidth }}
               transition={SHELL_SPRING}
               className="relative"
             >
@@ -2666,31 +3800,34 @@ export function App() {
                 </AnimatePresence>
               </div>
 
-              <motion.section
-                initial={false}
-                animate={{ borderRadius: shellRadius }}
-                transition={SHELL_SPRING}
+              <section
                 style={{
+                  borderRadius: shellRadius,
                   opacity: bar.opacity / 100,
-                  borderColor: isCapsuleShape
-                    ? `color-mix(in srgb, ${accent.hex} ${expanded ? 30 : 42}%, rgba(255,255,255,0.16))`
-                    : undefined,
-                  boxShadow: expanded
-                    ? isCapsuleShape
-                      ? `0 24px 64px rgba(0, 0, 0, 0.72), 0 0 28px color-mix(in srgb, ${accent.hex} ${Math.min(40, pillGlow + 10)}%, transparent)`
-                      : `0 22px 60px rgba(0, 0, 0, 0.65), 0 0 0 1px var(--novva-hairline-strong)`
-                    : isCapsuleShape
-                      ? `0 10px 30px rgba(0, 0, 0, 0.55), 0 0 24px color-mix(in srgb, ${accent.hex} ${Math.min(55, pillGlow + 14)}%, transparent)`
-                      : `0 8px 28px rgba(0, 0, 0, 0.50), 0 0 16px color-mix(in srgb, ${accent.hex} ${pillGlow}%, transparent)`,
+                  borderColor:
+                    listening && !expanded
+                      ? accent.hex
+                      : isCapsuleShape
+                        ? `color-mix(in srgb, ${accent.hex} ${isOpenSurface ? 30 : 42}%, rgba(255,255,255,0.16))`
+                        : undefined,
+                  boxShadow:
+                    listening && !expanded
+                      ? `0 10px 28px rgba(0, 0, 0, 0.62), 0 0 18px color-mix(in srgb, ${accent.hex} 42%, transparent)`
+                      : isOpenSurface
+                        ? '0 16px 38px rgba(0, 0, 0, 0.62)'
+                        : pillGlow > 0
+                          ? `0 8px 22px rgba(0, 0, 0, 0.52), 0 0 14px color-mix(in srgb, ${accent.hex} ${pillGlow}%, transparent)`
+                          : '0 8px 22px rgba(0, 0, 0, 0.55)',
+                  transition: 'border-radius 180ms cubic-bezier(0.22, 1, 0.36, 1)',
                 }}
                 aria-label={assistantName}
                 className={cn(
-                  'w-full overflow-hidden border border-hairline-strong surface-bezel',
+                  'w-full overflow-hidden border border-hairline-strong surface-bezel [contain:layout_style_paint]',
                   isNotchShape && bar.topOffset === 0 && 'border-t-0',
-                  (bar.surface === 'glass' || isCapsuleShape) && 'backdrop-blur-md'
+                  !isDesktop && bar.surface === 'glass' && 'backdrop-blur-md'
                 )}
               >
-                {/* COMPACT PILL ROW (100% customizable widgets & order) */}
+                {/* COMPACT PILL ROW (100% customizable widgets & live voice bar) */}
                 {!expanded && (
                   <CollapsedPillContent
                     bar={bar}
@@ -2712,9 +3849,15 @@ export function App() {
                     cliStatus={cliStatus}
                     upcomingMeeting={upcomingMeeting}
                     listening={listening}
+                    liveTranscript={prompt}
                     micLevel={micLevel}
-                    onExpand={() => setExpanded(true)}
+                    onMeasuredWidth={setMeasuredPillWidth}
+                    onExpand={() => {
+                      setHoverPreviewOpen(false);
+                      setExpanded(true);
+                    }}
                     onOpenSection={(tab) => {
+                      setHoverPreviewOpen(false);
                       setActiveSection(tab);
                       setExpanded(true);
                     }}
@@ -2725,220 +3868,371 @@ export function App() {
                   />
                 )}
 
-                {/* EXPANDED KOBI-STYLE 2-ZONE NOTCH BODY (Sidebar + Main Stage) */}
-                <motion.div
-                  initial={false}
-                  animate={{ height: expanded ? 446 : 0, opacity: expanded ? 1 : 0 }}
-                  transition={SHELL_SPRING}
-                  aria-hidden={!expanded}
-                  className={cn('overflow-hidden', !expanded && 'pointer-events-none')}
-                >
-                  <div
-                    style={{ width: expandedWidth, height: 446 }}
-                    className="grid grid-cols-[164px_1fr] gap-0"
-                  >
-                    {/* LEFT KOBI SIDEBAR INSIDE NOTCH */}
-                    <aside className="flex min-h-0 flex-col justify-between border-r border-hairline bg-black/25 p-3">
-                      <div>
-                        {/* Living Mascot + Name + XP Level */}
-                        <button
-                          type="button"
-                          onClick={() => setExpanded(false)}
-                          aria-label={`Recolher ${assistantName}`}
-                          className="focus-ring flex w-full items-center gap-2.5 rounded-xl p-1 text-left hover:bg-white/5"
-                        >
-                          <NovvaMascot mood={mood} config={mascot} size={34} />
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate font-display text-sm font-extrabold ink-1">
-                              {assistantName}
-                            </div>
-                            <div className="mt-0.5 flex items-center gap-1.5">
-                              <span className={cn('font-mono text-[10px] font-bold tabular-nums', accent.text)}>
-                                Nv {level}
-                              </span>
-                              <div className="h-1 flex-1 overflow-hidden rounded-full bg-track">
-                                <div
-                                  className={cn('h-full rounded-full', accent.dot)}
-                                  style={{ width: `${levelPct}%` }}
-                                />
-                              </div>
-                            </div>
-                          </div>
-                        </button>
+                {/* CUSTOMIZABLE HOVER WIDGETS PREVIEW (GPU-composited reveal, unmounts cleanly on exit) */}
+                <AnimatePresence initial={false}>
+                  {showHoverPreview && (
+                    <motion.div
+                      key="hover-widgets-preview"
+                      initial={{ opacity: 0, y: -6, scale: 0.985 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -4, scale: 0.985 }}
+                      transition={PANEL_REVEAL_TRANSITION}
+                      style={{ transformOrigin: 'top center', willChange: 'transform, opacity' }}
+                      className="overflow-hidden"
+                    >
+                      <HoverWidgetsPreview
+                        bar={bar}
+                        accent={accent}
+                        mascot={mascot}
+                        mood={mood}
+                        assistantName={assistantName}
+                        clockText={clockText}
+                        dateText={dateText}
+                        telemetry={telemetry}
+                        weather={weather}
+                        quotes={quotes}
+                        nowPlaying={nowPlaying}
+                        tasks={state.tasks}
+                        activeTimer={activeTimer}
+                        listening={listening}
+                        privacyBlur={state.settings.privacyBlur}
+                        onMediaAction={(action) => handleMediaAction(action)}
+                        onToggleTask={handleToggleTask}
+                        onStartPomodoro={() => {
+                          setActiveTimer({
+                            label: 'Foco 25m',
+                            totalSeconds: 1500,
+                            remainingSeconds: 1500,
+                            running: true,
+                          });
+                          showFeedback('Foco 25m iniciado.', { tag: 'Timer' });
+                        }}
+                        onToggleVoice={toggleVoice}
+                        onLaunchApp={async (appId) => {
+                          const res = await desktopBridge.openTarget(appId);
+                          showFeedback(res.message);
+                        }}
+                        onOpenPanel={(tab) => {
+                          setHoverPreviewOpen(false);
+                          if (tab) setActiveSection(tab);
+                          setExpanded(true);
+                        }}
+                        onOpenSettingsWindow={(sec) => handleOpenFullWindow(sec || 'notch')}
+                      />
+                    </motion.div>
+                  )}
+                </AnimatePresence>
 
-                        {/* Vertical Nav */}
-                        <nav className="mt-3 space-y-0.5" aria-label="Seções do Novva">
-                          {SIDEBAR_ITEMS.map((item) => {
-                            const Icon = item.icon;
-                            const active = activeSection === item.id;
-                            const badge =
-                              item.id === 'workspace' && openTasksCount + activeRemindersCount > 0
-                                ? openTasksCount + activeRemindersCount
-                                : null;
-                            return (
-                              <button
-                                key={item.id}
-                                type="button"
-                                onClick={() => setActiveSection(item.id)}
-                                className={cn(
-                                  'novva-press focus-ring flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-semibold',
-                                  active
-                                    ? cn(accent.bgSoft, accent.text)
-                                    : 'ink-2 hover:bg-white/5 hover-ink-1'
-                                )}
-                              >
-                                <Icon className="size-3.5 shrink-0" />
-                                <span className="flex-1 truncate">{item.label}</span>
-                                {badge !== null && (
-                                  <span className="rounded-full bg-track px-1.5 py-0.5 font-mono text-[10px] ink-1 tabular-nums">
-                                    {badge}
-                                  </span>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </nav>
-                      </div>
-
-                      {/* Bottom Expand-to-Window + Quick Controls */}
-                      <div className="space-y-1.5 border-t border-hairline pt-2.5">
-                        <button
-                          type="button"
-                          onClick={handleOpenFullWindow}
-                          className="novva-press focus-ring flex w-full items-center justify-center gap-1.5 rounded-xl border border-hairline surface-panel px-2.5 py-1.5 text-[11px] font-semibold ink-1 hover:border-hairline-strong"
-                        >
-                          <AppWindow className={cn('size-3.5', accent.text)} />
-                          Abrir em janela
-                        </button>
-                        <div className="flex items-center justify-between gap-1">
-                          <IconAction
-                            size="xs"
-                            label="Borrão (Alt+Shift+B)"
-                            onClick={() =>
-                              setState((prev) => ({
-                                ...prev,
-                                settings: {
-                                  ...prev.settings,
-                                  privacyBlur: !prev.settings.privacyBlur,
-                                },
-                              }))
-                            }
-                            active={state.settings.privacyBlur}
-                            accent={accent}
-                          >
-                            {state.settings.privacyBlur ? (
-                              <EyeOff className="size-3" />
-                            ) : (
-                              <Eye className="size-3" />
-                            )}
-                          </IconAction>
-                          <IconAction
-                            size="xs"
-                            label="Menu radial (Alt+Q)"
-                            onClick={() => setRadialOpen(true)}
-                            accent={accent}
-                          >
-                            <Compass className="size-3" />
-                          </IconAction>
-                          <IconAction
-                            size="xs"
-                            label="Modo foco (Alt+J)"
-                            onClick={() => setHudOpen(true)}
-                            accent={accent}
-                          >
-                            <Maximize2 className="size-3" />
-                          </IconAction>
-                          <IconAction
-                            size="xs"
-                            label="Recolher ilha"
-                            onClick={() => setExpanded(false)}
-                            accent={accent}
-                          >
-                            <ChevronUp className="size-3" />
-                          </IconAction>
-                        </div>
-                      </div>
-                    </aside>
-
-                    {/* RIGHT MAIN CONTENT STAGE */}
-                    <div className="flex min-h-0 min-w-0 flex-col p-3.5">
-                      {/* Stage Title + Pill Ask Bar */}
-                      <div className="flex shrink-0 items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <h2 className="truncate font-display text-lg font-extrabold leading-tight ink-1">
-                            {currentMeta.label}
-                          </h2>
-                          <p className="truncate text-[11px] ink-3">{currentMeta.subtitle}</p>
-                        </div>
-
-                        {/* Signature Kobi Rounded Ask Pill (hidden on Conversa where composer sits at bottom) */}
-                        {activeSection !== 'chat' && (
-                          <form
-                            onSubmit={handlePromptSubmit}
-                            className="focus-within-ring flex w-[310px] shrink-0 items-center gap-1.5 rounded-full border border-hairline surface-inset py-1 pl-3.5 pr-1"
-                          >
-                            <input
-                              ref={promptInputRef}
-                              type="text"
-                              value={prompt}
-                              onChange={(e) => setPrompt(e.target.value)}
-                              placeholder="Fale ou digite um comando..."
-                              className="min-w-0 flex-1 bg-transparent text-xs ink-1 placeholder:opacity-50 focus:outline-none"
-                            />
-                            {listening && (
-                              <span className="inline-flex h-3.5 items-end gap-0.5 px-0.5">
-                                {[0.6, 1, 0.7].map((mult, idx) => (
-                                  <span
-                                    key={idx}
-                                    className={cn('w-0.5 rounded-full transition-[height] duration-75', accent.dot)}
-                                    style={{ height: `${Math.max(3, Math.round(3 + micLevel * 11 * mult))}px` }}
-                                  />
-                                ))}
-                              </span>
-                            )}
+                {/* EXPANDED 2-ZONE NOTCH BODY (Unmounts completely when collapsed for 60-120fps & WCAG focus integrity!) */}
+                <AnimatePresence initial={false}>
+                  {expanded && (
+                    <motion.div
+                      key="expanded-panel-body"
+                      initial={{ opacity: 0, y: -8, scale: 0.985 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -6, scale: 0.985 }}
+                      transition={PANEL_REVEAL_TRANSITION}
+                      style={{ transformOrigin: 'top center', willChange: 'transform, opacity' }}
+                      className="overflow-hidden"
+                    >
+                      <div
+                        style={{ width: expandedWidth, height: 496 }}
+                        className="grid grid-cols-[168px_minmax(0,1fr)] gap-0"
+                      >
+                        {/* LEFT REFERENCE-STYLE SIDEBAR INSIDE NOTCH */}
+                        <aside className="flex min-h-0 flex-col justify-between border-r border-hairline surface-inset p-2.5">
+                          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                            {/* Living Mascot + Name + Real Mood Status + XP Level */}
                             <button
                               type="button"
-                              onClick={toggleVoice}
-                              aria-label={listening ? 'Parar escuta' : 'Falar comando'}
-                              className={cn(
-                                'novva-press flex size-7 shrink-0 items-center justify-center rounded-full',
-                                accent.bgSolid
-                              )}
+                              onClick={() => setExpanded(false)}
+                              aria-label={`Recolher ${assistantName}`}
+                              className="flex w-full shrink-0 items-center gap-2 rounded-xl p-1 text-left hover:bg-white/5"
                             >
-                              {listening ? <MicOff className="size-3.5" /> : <Mic className="size-3.5" />}
+                              <NovvaMascot mood={mood} config={mascot} size={32} />
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate font-display text-xs font-extrabold ink-1">
+                                  {assistantName}
+                                </div>
+                                <div className="flex items-center gap-1 text-[10px] ink-3">
+                                  <span className={cn('size-1.5 rounded-full', accent.dot)} />
+                                  <span className="truncate">{MASCOT_MOOD_LABELS[mood]}</span>
+                                </div>
+                                <div className="mt-0.5 flex items-center gap-1.5">
+                                  <span className="font-mono text-[10px] font-bold text-amber-300 tabular-nums">
+                                    Nv {level}
+                                  </span>
+                                  <div className="h-1 flex-1 overflow-hidden rounded-full bg-track">
+                                    <div
+                                      className="h-full rounded-full bg-amber-400"
+                                      style={{ width: `${Math.max(8, levelPct)}%` }}
+                                    />
+                                  </div>
+                                </div>
+                              </div>
                             </button>
-                            {prompt.trim() && (
-                              <button
-                                type="submit"
-                                aria-label="Executar"
-                                className="novva-press flex size-7 shrink-0 items-center justify-center rounded-full control-contrast"
-                              >
-                                <ArrowUp className="size-3.5" />
-                              </button>
-                            )}
-                          </form>
-                        )}
-                      </div>
 
-                      {/* Uniform height view stage */}
-                      <div className="mt-3 min-h-0 flex-1">
-                        <motion.div
-                          key={activeSection}
-                          initial={{ opacity: 0, y: 6 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                          className="h-full"
-                        >
-                          <Suspense fallback={<div className="h-full animate-pulse rounded-2xl surface-panel/40" />}>
-                            {renderActiveStage()}
-                          </Suspense>
-                        </motion.div>
+                            {/* Complete Reference Tab List */}
+                            <nav className="mt-2 min-h-0 flex-1 space-y-0.5 overflow-y-auto pr-0.5" aria-label="Seções do Novva">
+                              {SIDEBAR_ITEMS.map((item) => {
+                                const Icon = item.icon;
+                                const active = activeSection === item.id;
+                                const doneHabits = state.habits.filter((h) => h.current >= h.target).length;
+                                const badge =
+                                  item.id === 'tasks' && openTasksCount > 0
+                                    ? String(openTasksCount)
+                                    : item.id === 'reminders' && activeRemindersCount > 0
+                                      ? String(activeRemindersCount)
+                                      : item.id === 'habits' && state.habits.length > 0
+                                        ? `${doneHabits}/${state.habits.length}`
+                                        : item.id === 'timers' && activeTimer
+                                          ? '1'
+                                          : null;
+                                return (
+                                  <button
+                                    key={item.id}
+                                    type="button"
+                                    aria-current={active ? 'page' : undefined}
+                                    onClick={() => setActiveSection(item.id)}
+                                    className={cn(
+                                      'novva-press flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold transition-colors',
+                                      active
+                                        ? cn(accent.bgSoft, accent.text)
+                                        : 'ink-2 hover:bg-white/[0.05] hover-ink-1'
+                                    )}
+                                  >
+                                    <Icon className="size-3.5 shrink-0 opacity-85" />
+                                    <span className="flex-1 truncate">{item.label}</span>
+                                    {badge !== null && (
+                                      <span className="rounded-full bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-bold ink-2 tabular-nums">
+                                        {badge}
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </nav>
+                          </div>
+
+                          {/* Bottom Configurações Button (Opens Full Window) + Quick Controls */}
+                          <div className="mt-1.5 shrink-0 space-y-1.5 border-t border-hairline pt-2">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenFullWindow('home')}
+                              className="novva-press flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold ink-2 hover:bg-white/[0.05] hover-ink-1"
+                            >
+                              <Settings className="size-3.5 shrink-0 opacity-85" />
+                              <span className="flex-1 truncate">Configurações</span>
+                              <AppWindow className="size-3 shrink-0 ink-4" />
+                            </button>
+                            <div className="flex items-center justify-between gap-1">
+                              <IconAction
+                                size="xs"
+                                label="Borrão (Alt+Shift+B)"
+                                onClick={() =>
+                                  setState((prev) => ({
+                                    ...prev,
+                                    settings: {
+                                      ...prev.settings,
+                                      privacyBlur: !prev.settings.privacyBlur,
+                                    },
+                                  }))
+                                }
+                                active={state.settings.privacyBlur}
+                                accent={accent}
+                              >
+                                {state.settings.privacyBlur ? (
+                                  <EyeOff className="size-3" />
+                                ) : (
+                                  <Eye className="size-3" />
+                                )}
+                              </IconAction>
+                              <IconAction
+                                size="xs"
+                                label="Menu radial (Alt+Q)"
+                                onClick={() => setRadialOpen(true)}
+                                accent={accent}
+                              >
+                                <Compass className="size-3" />
+                              </IconAction>
+                              <IconAction
+                                size="xs"
+                                label="Modo foco (Alt+J)"
+                                onClick={() => setHudOpen(true)}
+                                accent={accent}
+                              >
+                                <Maximize2 className="size-3" />
+                              </IconAction>
+                              <IconAction
+                                size="xs"
+                                label="Recolher ilha"
+                                onClick={() => setExpanded(false)}
+                                accent={accent}
+                              >
+                                <ChevronUp className="size-3" />
+                              </IconAction>
+                            </div>
+                          </div>
+                        </aside>
+
+                        {/* RIGHT MAIN CONTENT STAGE */}
+                        <div className="flex min-h-0 min-w-0 flex-col p-3.5">
+                          <div className="min-h-0 flex-1">
+                            <motion.div
+                              key={activeSection}
+                              initial={{ opacity: 0, y: 5 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+                              className="h-full"
+                            >
+                              <Suspense fallback={<div className="h-full animate-pulse rounded-2xl surface-panel/40" />}>
+                                {renderActiveStage()}
+                              </Suspense>
+                            </motion.div>
+                          </div>
+                        </div>
                       </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </section>
+            </motion.div>
+
+            {/* Claude Code / Codex / Gemini CLI Approval Pop-up right under the Collapsed Island */}
+            <AnimatePresence>
+              {pendingCliApproval && (
+                <motion.div
+                  key="cli-approval-popup"
+                  initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                  transition={PANEL_REVEAL_TRANSITION}
+                  role="dialog"
+                  aria-label="Aprovar envio para agente de código"
+                  className="mt-2.5 w-[min(92vw,440px)] rounded-2xl border border-hairline-strong surface-bezel p-3.5 shadow-2xl"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className={cn('size-2 rounded-full', accent.dot)} />
+                      <span className="font-display text-xs font-bold ink-1">
+                        Aprovar envio para{' '}
+                        {pendingCliApproval.cli === 'claude'
+                          ? 'Claude Code'
+                          : pendingCliApproval.cli === 'codex'
+                            ? 'Codex'
+                            : 'Gemini CLI'}
+                      </span>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setPendingCliApproval(null)}
+                      aria-label="Cancelar envio"
+                      className="rounded-lg p-1 ink-3 hover:bg-white/5 hover-ink-1"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="mt-2.5 space-y-2">
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block">
+                        <span className="text-[11px] font-medium ink-3">Sessão / contexto</span>
+                        <input
+                          type="text"
+                          value={pendingCliApproval.sessionNote}
+                          onChange={(e) =>
+                            setPendingCliApproval((curr) =>
+                              curr ? { ...curr, sessionNote: e.target.value } : null
+                            )
+                          }
+                          placeholder="Ex: última sessão, refactor..."
+                          className="mt-1 w-full rounded-xl border border-hairline surface-inset px-2.5 py-1.5 text-xs ink-1 placeholder:opacity-45 focus:border-hairline-strong focus:outline-none"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="text-[11px] font-medium ink-3">Arquivo em trabalho</span>
+                        <input
+                          type="text"
+                          value={pendingCliApproval.targetFile}
+                          onChange={(e) =>
+                            setPendingCliApproval((curr) =>
+                              curr ? { ...curr, targetFile: e.target.value } : null
+                            )
+                          }
+                          placeholder="Ex: src/App.tsx"
+                          className="mt-1 w-full rounded-xl border border-hairline surface-inset px-2.5 py-1.5 font-mono text-xs ink-1 placeholder:opacity-45 focus:border-hairline-strong focus:outline-none"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex items-end gap-1.5">
+                      <label className="min-w-0 flex-1">
+                        <span className="text-[11px] font-medium ink-3">Pasta do projeto</span>
+                        <input
+                          type="text"
+                          value={pendingCliApproval.cwd}
+                          onChange={(e) =>
+                            setPendingCliApproval((curr) =>
+                              curr ? { ...curr, cwd: e.target.value } : null
+                            )
+                          }
+                          placeholder="Pasta atual ou selecione..."
+                          className="mt-1 w-full rounded-xl border border-hairline surface-inset px-2.5 py-1.5 font-mono text-xs ink-1 placeholder:opacity-45 focus:border-hairline-strong focus:outline-none"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const picked = await desktopBridge.pickFolder();
+                          if (picked) {
+                            setPendingCliApproval((curr) => (curr ? { ...curr, cwd: picked } : null));
+                          }
+                        }}
+                        className="novva-press rounded-xl border border-hairline surface-panel px-2.5 py-1.5 text-xs font-medium ink-2 hover:border-hairline-strong hover-ink-1"
+                      >
+                        Pasta
+                      </button>
+                    </div>
+
+                    <label className="block">
+                      <span className="text-[11px] font-medium ink-3">Mensagem para enviar</span>
+                      <textarea
+                        rows={2}
+                        value={pendingCliApproval.prompt}
+                        onChange={(e) =>
+                          setPendingCliApproval((curr) =>
+                            curr ? { ...curr, prompt: e.target.value } : null
+                          )
+                        }
+                        placeholder="Descreva a instrução..."
+                        className="mt-1 w-full resize-none rounded-xl border border-hairline surface-inset px-2.5 py-1.5 text-xs ink-1 placeholder:opacity-45 focus:border-hairline-strong focus:outline-none"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="mt-3 flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPendingCliApproval(null)}
+                      className="novva-press rounded-xl border border-hairline surface-inset px-3 py-1.5 text-xs font-semibold ink-2 hover:border-hairline-strong hover-ink-1"
+                    >
+                      Recusar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!pendingCliApproval.prompt.trim()}
+                      onClick={() => void handleApproveCliDispatch()}
+                      className={cn(
+                        'novva-press rounded-xl px-3.5 py-1.5 text-xs font-bold disabled:opacity-40',
+                        accent.bgSolid
+                      )}
+                    >
+                      Aprovar e enviar
+                    </button>
                   </div>
                 </motion.div>
-              </motion.section>
-            </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* Quick AI Context floating micro-card (Alt+A) */}
             <Suspense fallback={null}>

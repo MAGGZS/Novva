@@ -12,7 +12,12 @@ import {
 import { cn } from '@/lib/cn';
 import type { AccentTokens } from '@/lib/accent';
 import { detectOllamaModels, testNvidiaConnection } from '@/lib/agentEngine';
-import { listMicrophones, listPortugueseVoices, speakText } from '@/lib/voice';
+import {
+  EDGE_NEURAL_VOICES,
+  listMicrophones,
+  listPortugueseVoices,
+  speakText,
+} from '@/lib/voice';
 import { desktopBridge } from '@/lib/desktopBridge';
 import {
   PrecisionSlider,
@@ -26,8 +31,10 @@ import type {
   CodingCliStatus,
   NovvaSettings,
   PiperStatus,
+  TtsEngine,
   UpdateState,
   WebhookIntegration,
+  WhatsAppBridgeStatus,
 } from '@/types/novva';
 
 interface SettingsViewProps {
@@ -35,6 +42,7 @@ interface SettingsViewProps {
   settings: NovvaSettings;
   webhooks: WebhookIntegration[];
   updateState: UpdateState;
+  lockedTab?: 'general' | 'integrations';
   onAddWebhook: (item: Omit<WebhookIntegration, 'id'>) => void;
   onDeleteWebhook: (id: string) => void;
   onCheckUpdates: () => void;
@@ -65,6 +73,7 @@ export function SettingsView({
   settings,
   webhooks,
   updateState,
+  lockedTab,
   onAddWebhook,
   onDeleteWebhook,
   onCheckUpdates,
@@ -74,7 +83,8 @@ export function SettingsView({
   onUpdate,
   onStatusFeedback,
 }: SettingsViewProps) {
-  const [tab, setTab] = useState<'general' | 'ai' | 'integrations'>('general');
+  const [tab, setTab] = useState<'general' | 'ai' | 'integrations'>(lockedTab || 'general');
+  const activeTab = lockedTab || tab;
   const [ollamaModels, setOllamaModels] = useState<string[]>([]);
   const [scanningOllama, setScanningOllama] = useState(false);
   const [testingNvidia, setTestingNvidia] = useState(false);
@@ -91,6 +101,15 @@ export function SettingsView({
     binaryPath: null,
     models: [],
   });
+  const [waStatus, setWaStatus] = useState<WhatsAppBridgeStatus>({
+    state: 'disconnected',
+    qrDataUrl: null,
+    meName: null,
+    mePhone: null,
+    contactsCount: 0,
+  });
+  const [waTestTarget, setWaTestTarget] = useState('');
+  const [waTestText, setWaTestText] = useState('');
 
   // New webhook form
   const [whName, setWhName] = useState('');
@@ -106,6 +125,8 @@ export function SettingsView({
     void desktopBridge.getSttStatus().then(setSttStatus);
     void desktopBridge.detectCodingClis().then(setDetectedClis);
     void desktopBridge.getPiperStatus().then(setPiperStatus);
+    void desktopBridge.waGetStatus().then(setWaStatus);
+    return desktopBridge.onWaStatus(setWaStatus);
   }, []);
 
   const patch = (partial: Partial<NovvaSettings>) => onUpdate({ ...settings, ...partial });
@@ -152,25 +173,27 @@ export function SettingsView({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2.5">
-      <div className="bento-card flex shrink-0 items-center justify-between gap-2 rounded-2xl border border-hairline px-3 py-2">
-        <SegmentedControl<'general' | 'ai' | 'integrations'>
-          layoutGroupId="settings-sections"
-          size="xs"
-          value={tab}
-          onChange={setTab}
-          options={[
-            { id: 'general', label: 'Comportamento e Voz' },
-            { id: 'ai', label: 'Motor de IA' },
-            { id: 'integrations', label: 'Integrações e Update' },
-          ]}
-        />
-        <span className="rounded-full border border-hairline surface-inset px-2 py-0.5 font-mono text-[10px] font-semibold ink-3 tabular-nums">
-          v{updateState.currentVersion}
-        </span>
-      </div>
+      {!lockedTab && (
+        <div className="bento-card flex shrink-0 items-center justify-between gap-2 rounded-2xl border border-hairline px-3 py-2">
+          <SegmentedControl<'general' | 'ai' | 'integrations'>
+            layoutGroupId="settings-sections"
+            size="xs"
+            value={activeTab}
+            onChange={setTab}
+            options={[
+              { id: 'general', label: 'Comportamento e Voz' },
+              { id: 'ai', label: 'Motor de IA' },
+              { id: 'integrations', label: 'Integrações e Update' },
+            ]}
+          />
+          <span className="rounded-full border border-hairline surface-inset px-2 py-0.5 font-mono text-[10px] font-semibold ink-3 tabular-nums">
+            v{updateState.currentVersion}
+          </span>
+        </div>
+      )}
 
       {/* 1. GENERAL & VOICE */}
-      {tab === 'general' && (
+      {activeTab === 'general' && (
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 overflow-y-auto sm:grid-cols-12 sm:overflow-hidden">
           <section
             aria-label="Perfil e comportamento"
@@ -199,10 +222,17 @@ export function SettingsView({
 
             <div className="divide-y divide-hairline rounded-xl border border-hairline surface-inset px-2.5 py-0.5">
               <ToggleSwitch
-                label="Abrir ao passar o mouse"
-                checked={settings.hoverToOpen}
+                label="Preview de widgets ao passar o mouse"
+                detail="Passar o mouse na ilha abre o preview com Spotify, Clima e Memória"
+                checked={settings.bar.hoverPreviewEnabled ?? true}
                 accent={accent}
-                onCheckedChange={(v) => patch({ hoverToOpen: v })}
+                onCheckedChange={(v) =>
+                  onUpdate({
+                    ...settings,
+                    hoverToOpen: v,
+                    bar: { ...settings.bar, hoverPreviewEnabled: v },
+                  })
+                }
               />
               <ToggleSwitch
                 label="Ocultar ao abrir navegador"
@@ -235,6 +265,13 @@ export function SettingsView({
                 onCheckedChange={(v) => patch({ audioDucking: v })}
               />
               <ToggleSwitch
+                label="Não Perturbe do Windows no Modo Foco"
+                detail="Silencia notificações do Windows automaticamente enquanto o Modo Foco estiver aberto"
+                checked={settings.focusMuteNotifications ?? true}
+                accent={accent}
+                onCheckedChange={(v) => patch({ focusMuteNotifications: v })}
+              />
+              <ToggleSwitch
                 label="Widgets flutuantes na Área de Trabalho"
                 detail="Relógio, Spotify, água e próxima tarefa soltos no desktop"
                 checked={Boolean(settings.desktopWidgetsEnabled)}
@@ -262,19 +299,27 @@ export function SettingsView({
             className="bento-card min-h-0 space-y-2.5 overflow-y-auto rounded-2xl border border-hairline p-3 sm:col-span-6"
           >
             <div className="flex items-center justify-between">
-              <SectionLabel>Voz (TTS)</SectionLabel>
+              <SectionLabel>Voz Neural (TTS)</SectionLabel>
               <button
                 type="button"
                 onClick={() =>
-                  speakText(`Olá ${settings.userName || ''}, ${settings.assistantName || 'Novva'} pronto.`, {
-                    rate: settings.voiceRate,
-                    voiceName: settings.voiceName,
-                  })
+                  speakText(
+                    `Olá ${settings.userName || ''}, ${settings.assistantName || 'Novva'} pronto para conversar com voz natural.`,
+                    {
+                      rate: settings.voiceRate,
+                      voiceName: settings.voiceName,
+                      ttsEngine: settings.ttsEngine || 'edge',
+                      edgeVoice: settings.edgeVoice || 'pt-BR-FranciscaNeural',
+                      piperEnabled: settings.ttsEngine === 'piper' || settings.piperEnabled,
+                      piperModelPath: settings.piperModelPath,
+                      onError: (msg) => onStatusFeedback(msg),
+                    }
+                  )
                 }
-                className="novva-press inline-flex items-center gap-1 rounded-md border border-hairline surface-panel px-2 py-0.5 text-[11px] ink-2 hover-ink-1"
+                className="novva-press inline-flex items-center gap-1 rounded-lg border border-hairline surface-panel px-2.5 py-1 text-[11px] font-medium ink-1 hover:border-hairline-strong"
               >
                 <Volume2 className="size-3" />
-                Ouvir
+                Ouvir teste
               </button>
             </div>
 
@@ -285,61 +330,99 @@ export function SettingsView({
               onCheckedChange={(v) => patch({ voiceReply: v })}
             />
 
-            <div className="rounded-xl border border-hairline surface-inset p-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-xs font-medium ink-1">Voz neural offline (Piper TTS)</div>
-                  <div className="text-[10px] ink-3">
-                    {piperStatus.available
-                      ? `${piperStatus.models.length} voz(es) .onnx detectada(s)`
-                      : 'Instale piper.exe + modelo PT-BR (.onnx) em ~/piper'}
-                  </div>
+            <div>
+              <SectionLabel className="mb-1.5">Motor de voz</SectionLabel>
+              <SegmentedControl<TtsEngine>
+                layoutGroupId="tts-engine-selector"
+                size="xs"
+                value={settings.ttsEngine || (settings.piperEnabled ? 'piper' : 'edge')}
+                onChange={(ttsEngine) =>
+                  patch({ ttsEngine, piperEnabled: ttsEngine === 'piper' })
+                }
+                options={[
+                  { id: 'edge', label: 'Voz Neural (Grátis)' },
+                  { id: 'piper', label: 'Piper Local' },
+                  { id: 'browser', label: 'Windows' },
+                ]}
+              />
+            </div>
+
+            {(settings.ttsEngine || 'edge') === 'edge' && (
+              <div className="space-y-2 rounded-xl border border-hairline surface-inset p-2.5">
+                <div className="text-xs font-medium ink-1">
+                  Vozes neurais PT-BR (grátis, sem chave de API)
                 </div>
-                {piperStatus.available ? (
-                  <button
-                    type="button"
-                    onClick={() => patch({ piperEnabled: !settings.piperEnabled })}
-                    className={cn(
-                      'novva-press rounded-lg border px-2 py-1 text-[10px] font-semibold',
-                      settings.piperEnabled
-                        ? cn(accent.border, accent.bgSoft, accent.text)
-                        : 'border-hairline surface-panel ink-3 hover-ink-1'
-                    )}
-                  >
-                    {settings.piperEnabled ? 'Ativo' : 'Usar Piper'}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void desktopBridge.openTarget('https://github.com/rhasspy/piper/releases')
-                    }
-                    className="novva-press rounded-lg border border-hairline surface-panel px-2 py-1 text-[10px] font-medium ink-2 hover-ink-1"
-                  >
-                    Baixar Piper
-                  </button>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {EDGE_NEURAL_VOICES.map((v) => {
+                    const active = (settings.edgeVoice || 'pt-BR-FranciscaNeural') === v.id;
+                    return (
+                      <button
+                        key={v.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => patch({ edgeVoice: v.id, ttsEngine: 'edge' })}
+                        className={cn(
+                          'novva-press rounded-lg border px-2 py-1.5 text-left',
+                          active
+                            ? cn(accent.border, accent.bgSoft, 'ink-1')
+                            : 'border-hairline surface-panel ink-3 hover-ink-1'
+                        )}
+                      >
+                        <div className={cn('text-[11px] font-semibold', active && accent.text)}>
+                          {v.label}
+                        </div>
+                        <div className="text-[10px] ink-4">{v.style}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {settings.ttsEngine === 'piper' && (
+              <div className="rounded-xl border border-hairline surface-inset p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-medium ink-1">Voz neural offline (Piper TTS)</div>
+                    <div className="text-[11px] ink-3">
+                      {piperStatus.available
+                        ? `${piperStatus.models.length} voz(es) .onnx detectada(s)`
+                        : 'Instale piper.exe + modelo PT-BR (.onnx) em ~/piper'}
+                    </div>
+                  </div>
+                  {!piperStatus.available && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void desktopBridge.openTarget('https://github.com/rhasspy/piper/releases')
+                      }
+                      className="novva-press rounded-lg border border-hairline surface-panel px-2 py-1 text-[11px] font-medium ink-2 hover-ink-1"
+                    >
+                      Baixar Piper
+                    </button>
+                  )}
+                </div>
+                {piperStatus.models.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {piperStatus.models.map((m) => (
+                      <button
+                        key={m.path}
+                        type="button"
+                        onClick={() => patch({ piperModelPath: m.path, piperEnabled: true, ttsEngine: 'piper' })}
+                        className={cn(
+                          'novva-press rounded-md border px-2 py-0.5 font-mono text-[10px]',
+                          settings.piperModelPath === m.path
+                            ? cn(accent.border, accent.bgSoft, accent.text)
+                            : 'border-hairline surface-panel ink-3 hover-ink-1'
+                        )}
+                      >
+                        {m.name}
+                      </button>
+                    ))}
+                  </div>
                 )}
               </div>
-              {piperStatus.models.length > 0 && (
-                <div className="mt-2 flex flex-wrap gap-1">
-                  {piperStatus.models.map((m) => (
-                    <button
-                      key={m.path}
-                      type="button"
-                      onClick={() => patch({ piperModelPath: m.path, piperEnabled: true })}
-                      className={cn(
-                        'novva-press rounded-md border px-2 py-0.5 font-mono text-[10px]',
-                        settings.piperModelPath === m.path
-                          ? cn(accent.border, accent.bgSoft, accent.text)
-                          : 'border-hairline surface-panel ink-3 hover-ink-1'
-                      )}
-                    >
-                      {m.name}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            )}
 
             <div className="flex items-center gap-3">
               <span className="text-[11px] ink-3">Velocidade</span>
@@ -441,7 +524,7 @@ export function SettingsView({
       )}
 
       {/* 2. AI ENGINE */}
-      {tab === 'ai' && (
+      {activeTab === 'ai' && (
         <section
           aria-label="Configuração do motor de IA"
           className="bento-card flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto rounded-2xl border border-hairline p-3.5"
@@ -675,13 +758,107 @@ export function SettingsView({
       )}
 
       {/* 3. INTEGRATIONS (WEBHOOKS + TODOIST) & UPDATER */}
-      {tab === 'integrations' && (
+      {activeTab === 'integrations' && (
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 overflow-y-auto sm:grid-cols-12 sm:overflow-hidden">
-          {/* Webhooks Bento Card */}
-          <section
-            aria-label="Webhooks e casa inteligente"
-            className="bento-card flex min-h-0 flex-col gap-2.5 rounded-2xl border border-hairline p-3 sm:col-span-6"
-          >
+          {/* Left Column: WhatsApp Real (QR Code) + Webhooks Bento Stack */}
+          <div className="flex min-h-0 flex-col gap-2.5 overflow-y-auto pr-0.5 sm:col-span-6">
+            <section
+              aria-label="WhatsApp Real por QR Code"
+              className="bento-card space-y-2.5 rounded-2xl border border-hairline p-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <SectionLabel>WhatsApp Real (QR Code)</SectionLabel>
+                  <p className="mt-0.5 text-[11px] ink-3">
+                    {waStatus.state === 'connected'
+                      ? `${waStatus.meName || 'Conectado'}${waStatus.mePhone ? ` · +${waStatus.mePhone}` : ''} · ${waStatus.contactsCount} contato(s)`
+                      : waStatus.message || 'Envie mensagens direto para seus contatos reais'}
+                  </p>
+                </div>
+                {waStatus.state === 'connected' ? (
+                  <button
+                    type="button"
+                    onClick={() => void desktopBridge.waDisconnect(true).then(setWaStatus)}
+                    className="novva-press rounded-lg border border-hairline surface-inset px-2.5 py-1 text-[11px] font-semibold text-rose-400 hover:border-rose-400/50"
+                  >
+                    Desconectar
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={waStatus.state === 'connecting'}
+                    onClick={() => void desktopBridge.waConnect().then(setWaStatus)}
+                    className={cn(
+                      'novva-press rounded-lg px-3 py-1 text-[11px] font-bold disabled:opacity-50',
+                      accent.bgSolid
+                    )}
+                  >
+                    {waStatus.state === 'connecting' ? 'Conectando...' : 'Conectar QR'}
+                  </button>
+                )}
+              </div>
+
+              {waStatus.state === 'qr' && waStatus.qrDataUrl && (
+                <div className="flex items-center gap-3 rounded-xl border border-hairline surface-inset p-2.5">
+                  <img
+                    src={waStatus.qrDataUrl}
+                    alt="QR Code do WhatsApp"
+                    className="size-32 shrink-0 rounded-lg bg-white p-1"
+                  />
+                  <div className="text-[11px] leading-relaxed ink-2">
+                    <div className="font-semibold ink-1">Escaneie no celular</div>
+                    <p className="mt-1 ink-3">
+                      Abra o WhatsApp → <strong>Aparelhos conectados</strong> →{' '}
+                      <strong>Conectar aparelho</strong> e aponte para o QR Code.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {waStatus.state === 'connected' && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!waTestTarget.trim() || !waTestText.trim()) return;
+                    const res = await desktopBridge.waSend(waTestTarget.trim(), waTestText.trim());
+                    onStatusFeedback(res.message);
+                    if (res.ok) setWaTestText('');
+                  }}
+                  className="flex gap-1.5"
+                >
+                  <input
+                    type="text"
+                    value={waTestTarget}
+                    onChange={(e) => setWaTestTarget(e.target.value)}
+                    placeholder="Nome ou DDD+número"
+                    className="w-36 rounded-xl border border-hairline surface-inset px-2.5 py-1 text-xs ink-1 placeholder:opacity-45 focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={waTestText}
+                    onChange={(e) => setWaTestText(e.target.value)}
+                    placeholder="Mensagem rápida..."
+                    className="min-w-0 flex-1 rounded-xl border border-hairline surface-inset px-2.5 py-1 text-xs ink-1 placeholder:opacity-45 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!waTestTarget.trim() || !waTestText.trim()}
+                    className={cn(
+                      'novva-press rounded-xl px-2.5 py-1 text-[11px] font-bold disabled:opacity-40',
+                      accent.bgSolid
+                    )}
+                  >
+                    Enviar
+                  </button>
+                </form>
+              )}
+            </section>
+
+            {/* Webhooks Bento Card */}
+            <section
+              aria-label="Webhooks e casa inteligente"
+              className="bento-card flex min-h-0 flex-1 flex-col gap-2.5 rounded-2xl border border-hairline p-3"
+            >
             <div className="flex shrink-0 items-center justify-between gap-2">
               <SectionLabel>Webhooks / Casa Inteligente</SectionLabel>
               <span className="rounded-full border border-hairline surface-inset px-1.5 py-0.5 font-mono text-[10px] font-semibold ink-2 tabular-nums">
@@ -761,6 +938,7 @@ export function SettingsView({
               )}
             </div>
           </section>
+          </div>
 
           {/* Todoist + Calendar ICS + IMAP Email + Auto-Updater Bento Stack */}
           <div className="flex min-h-0 flex-col gap-2.5 overflow-y-auto pr-0.5 sm:col-span-6">

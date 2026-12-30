@@ -40,6 +40,19 @@ contextBridge.exposeInMainWorld('novvaDesktop', {
   fetchEmails: (cfg) => ipcRenderer.invoke('novva:fetch-emails', cfg),
   getPiperStatus: () => ipcRenderer.invoke('novva:piper-status'),
   speakWithPiper: (text, modelPath) => ipcRenderer.invoke('novva:piper-speak', { text, modelPath }),
+  speakWithEdge: (text, voice, rate) => ipcRenderer.invoke('novva:tts-edge', { text, voice, rate }),
+  waGetStatus: () => ipcRenderer.invoke('novva:wa-status'),
+  waConnect: () => ipcRenderer.invoke('novva:wa-connect'),
+  waDisconnect: (clearAuth) => ipcRenderer.invoke('novva:wa-disconnect', Boolean(clearAuth)),
+  waGetContacts: () => ipcRenderer.invoke('novva:wa-contacts'),
+  waSend: (phoneOrName, message) => ipcRenderer.invoke('novva:wa-send', { phoneOrName, message }),
+  onWaStatus: (callback) => {
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on('novva:wa-status', listener);
+    return () => ipcRenderer.removeListener('novva:wa-status', listener);
+  },
+  lockScreen: () => ipcRenderer.invoke('novva:lock-screen'),
+  setWindowsDnd: (enabled) => ipcRenderer.invoke('novva:set-dnd', Boolean(enabled)),
   toggleWidgetWindow: (show) => ipcRenderer.invoke('novva:toggle-widget', show),
   getWidgetStatus: () => ipcRenderer.invoke('novva:widget-status'),
   openFilePath: (filePath) => ipcRenderer.invoke('novva:file-open-path', filePath),
@@ -78,6 +91,7 @@ contextBridge.exposeInMainWorld('novvaDesktop', {
     return () => ipcRenderer.removeListener('novva:cli-event', listener);
   },
   pickFolder: () => ipcRenderer.invoke('novva:pick-folder'),
+  pickFile: () => ipcRenderer.invoke('novva:pick-file'),
   getSttStatus: () => ipcRenderer.invoke('novva:stt-status'),
   transcribeAudio: (buffer, opts) =>
     ipcRenderer.invoke('novva:transcribe-audio', { buffer, opts }),

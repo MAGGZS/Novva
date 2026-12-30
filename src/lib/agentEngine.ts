@@ -6,6 +6,7 @@ import type {
   CodingCliId,
   CustomPhrase,
   CustomRoutine,
+  CustomShortcutItem,
   MemoryFact,
   NovvaSettings,
   PowerPlanId,
@@ -27,6 +28,7 @@ export interface AgentContext {
   macros: VoiceMacro[];
   phrases: CustomPhrase[];
   routines: CustomRoutine[];
+  customShortcuts?: CustomShortcutItem[];
   webhooks: WebhookIntegration[];
   history: ChatMessage[];
   weather: WeatherSnapshot | null;
@@ -1138,6 +1140,29 @@ export async function runAgentCommand(rawInput: string, ctx: AgentContext): Prom
     };
   }
 
+  // 0a2. Custom taught shortcuts ("Ensinar a abrir coisas")
+  const taughtShortcuts = ctx.customShortcuts || [];
+  if (taughtShortcuts.length > 0) {
+    const cleanedOpen = lower.replace(/^(?:abre|abrir|inicia|iniciar|executa|executar)\s+(?:o\s+|a\s+)?/i, '').trim();
+    const matchedShortcut = taughtShortcuts.find(
+      (s) =>
+        s.name.trim() &&
+        (lower === s.name.trim().toLowerCase() || cleanedOpen === s.name.trim().toLowerCase())
+    );
+    if (matchedShortcut) {
+      const res = await desktopBridge.openTarget(matchedShortcut.target);
+      return {
+        reply: res.ok
+          ? `Abrindo ${matchedShortcut.name}.`
+          : res.message,
+        actionTag: 'Função',
+        toolCalls: [`Abrir ${matchedShortcut.name}`],
+        mood: res.ok ? 'done' : 'alert',
+        xpGain: 4,
+      };
+    }
+  }
+
   // 0. Custom voice-to-hotkey macros
   const matchedMacro = ctx.macros.find(
     (m) => m.phrase.trim() && lower === m.phrase.trim().toLowerCase()
@@ -1172,37 +1197,88 @@ export async function runAgentCommand(rawInput: string, ctx: AgentContext): Prom
     };
   }
 
-  // 0c. Custom multi-step Routines
-  const matchedRoutine = ctx.routines.find(
-    (r) =>
-      (r.triggerPhrase.trim() && lower === r.triggerPhrase.trim().toLowerCase()) ||
-      (r.name.trim() && lower === r.name.trim().toLowerCase())
-  );
+  // 0c. Custom multi-step Functions / Routines (supports "Novva, é hora do trabalho", "vamos trabalhar", Spotify tracks, multi-apps, timers)
+  const normalizeTrigger = (s: string) =>
+    s
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const assistantNorm = normalizeTrigger(ctx.settings.assistantName || 'novva');
+  const normInput = normalizeTrigger(input)
+    .replace(new RegExp(`^(?:(?:ei|hey|oi|ola|fala)\\s+)?(?:${assistantNorm}|novva|nova)\\s+`, 'i'), '')
+    .replace(/^(?:e\s+|agora\s+e\s+|ativar\s+|iniciar\s+|executar\s+|rodar\s+)/i, '')
+    .trim();
+
+  const matchedRoutine = ctx.routines.find((r) => {
+    const trig = normalizeTrigger(r.triggerPhrase || '');
+    const rName = normalizeTrigger(r.name || '');
+    if (trig && (normInput === trig || normInput.includes(trig) || normalizeTrigger(input).includes(trig))) {
+      return true;
+    }
+    if (rName && (normInput === rName || normInput === `modo ${rName}`)) {
+      return true;
+    }
+    return false;
+  });
+
   if (matchedRoutine) {
     const doneSteps: string[] = [];
-    let timerEffect: { label: string; seconds: number } | undefined;
+    const effects: AgentActionEffects = {};
+
     for (const step of matchedRoutine.steps) {
+      const val = (step.value || '').trim();
+      if (!val) continue;
+
       if (step.type === 'open') {
-        await desktopBridge.openTarget(step.value);
-        doneSteps.push(`Abrir ${step.value}`);
+        await desktopBridge.openTarget(val);
+        doneSteps.push(`Abrir ${val}`);
+      } else if (step.type === 'spotify') {
+        await desktopBridge.openTarget(`spotify-play:${val}`);
+        doneSteps.push(`Spotify: ${val}`);
       } else if (step.type === 'timer') {
-        const mins = Math.max(1, Number(step.value) || 25);
-        timerEffect = { label: matchedRoutine.name, seconds: mins * 60 };
+        const mins = Math.max(1, Number(val.replace(/[^\d.]/g, '')) || 25);
+        effects.startTimer = { label: matchedRoutine.name, seconds: Math.round(mins * 60) };
         doneSteps.push(`Timer ${mins}m`);
       } else if (step.type === 'webhook') {
-        await desktopBridge.triggerWebhook({ url: step.value, method: 'POST' });
+        await desktopBridge.triggerWebhook({ url: val, method: 'POST' });
         doneSteps.push('Webhook');
       } else if (step.type === 'command') {
-        doneSteps.push(step.value);
+        const cmdNorm = normalizeTrigger(val);
+        if (cmdNorm.includes('modo game') || cmdNorm.includes('gamer')) {
+          effects.toggleGameMode = true;
+          doneSteps.push('Modo Game');
+        } else if (cmdNorm.includes('modo foco') || cmdNorm.includes('hud')) {
+          effects.openHud = true;
+          doneSteps.push('Modo Foco');
+        } else if (cmdNorm.includes('privacidade') || cmdNorm.includes('borrao')) {
+          effects.togglePrivacy = true;
+          doneSteps.push('Privacidade');
+        } else if (/^(tocar|pausar|play|pause|proxima|anterior)/.test(cmdNorm)) {
+          const action = cmdNorm.includes('proxima')
+            ? 'next'
+            : cmdNorm.includes('anterior')
+              ? 'prev'
+              : 'playpause';
+          await desktopBridge.mediaControl(action);
+          doneSteps.push(`Mídia (${action})`);
+        } else {
+          await desktopBridge.openTarget(val);
+          doneSteps.push(val);
+        }
       }
     }
+
     return {
-      reply: `Rotina "${matchedRoutine.name}" concluída (${doneSteps.join(' · ') || 'sem passos'}).`,
-      actionTag: 'Rotina',
+      reply: `Função "${matchedRoutine.name}" executada (${doneSteps.join(' · ') || 'sem passos'}).`,
+      actionTag: 'Função',
       toolCalls: doneSteps,
       mood: 'happy',
       xpGain: 10,
-      effects: timerEffect ? { startTimer: timerEffect } : undefined,
+      effects: Object.keys(effects).length > 0 ? effects : undefined,
     };
   }
 
@@ -1294,9 +1370,9 @@ export async function runAgentCommand(rawInput: string, ctx: AgentContext): Prom
     };
   }
 
-  // 0f. Coding CLI bridge ("usa o claude code para ...", "pede pro codex ...", "roda no gemini cli ...")
+  // 0f. Coding CLI bridge ("peça para o claude code fazer ...", "pede pro codex ...", "roda no gemini cli ...")
   const cliMatch = input.match(
-    /^(?:usa(?:r)?\s+o\s+|pede\s+(?:pro|para\s+o)\s+|roda(?:r)?\s+no\s+|executa(?:r)?\s+no\s+)?(claude\s*code|claude|codex|gemini\s*cli)\s*(?:para|pra|:|-)?\s*(.*)$/i
+    /^(?:(?:ei|oi|fala)?\s*(?:novva|nova)[,.\s]+)?(?:usa(?:r)?\s+o\s+|pe[cç]a\s+(?:pro|para\s+o)\s+|pede\s+(?:pro|para\s+o)\s+|manda\s+(?:pro|para\s+o)\s+|roda(?:r)?\s+no\s+|executa(?:r)?\s+no\s+)?(claude\s*code|claude|codex|gemini\s*cli)\s*(?:para|pra|fazer|:|-)?\s*(.*)$/i
   );
   if (cliMatch) {
     const rawCli = cliMatch[1].toLowerCase();
@@ -1306,14 +1382,14 @@ export async function runAgentCommand(rawInput: string, ctx: AgentContext): Prom
         ? 'gemini'
         : 'claude';
     const cliPrompt = (cliMatch[2] || '').trim();
+    const cliLabel = cli === 'claude' ? 'Claude Code' : cli === 'codex' ? 'Codex' : 'Gemini CLI';
     return {
       reply: cliPrompt
-        ? `Enviando pedido para ${cli.toUpperCase()} no Estúdio.`
-        : `Abrindo painel de Agentes CLI (${cli.toUpperCase()}).`,
+        ? `Preparei a tarefa para o ${cliLabel}. Confirme a pasta, o arquivo e aprove no pop-up abaixo da ilha.`
+        : `Informe o que deseja enviar para o ${cliLabel} no pop-up de aprovação.`,
       actionTag: 'CLI',
       mood: 'thinking',
       effects: {
-        openTab: 'studio',
         runCli: { cli, prompt: cliPrompt },
       },
     };
@@ -1423,8 +1499,12 @@ export async function runAgentCommand(rawInput: string, ctx: AgentContext): Prom
     };
   }
 
-  // 4. System health check
-  if (/(como est[aá] o pc|sa[uú]de do pc|status do pc|uso de cpu|uso de ram)/i.test(lower)) {
+  // 4. System health check & PC diagnostic
+  if (
+    /(como est[aá] o pc|sa[uú]de do pc|status do pc|uso de cpu|uso de ram|verific(?:a|ar)\s+(?:o\s+|meu\s+)?pc|pc\s+(?:est[aá]\s+)?travando)/i.test(
+      lower
+    )
+  ) {
     const tel = ctx.telemetry || (await desktopBridge.getTelemetry());
     const heaviest = tel.processes[0];
     return {
@@ -1568,10 +1648,112 @@ export async function runAgentCommand(rawInput: string, ctx: AgentContext): Prom
     return { reply: `Resultado: ${mathVal}`, actionTag: 'Cálculo' };
   }
 
-  // 15. Autonomous LLM with Tool Calling + Multi-Turn + Streaming
+  // 15. Autonomous LLM with Tool Calling + Multi-Turn + Streaming (+ Auto-Free Failover)
   const { ai } = ctx.settings;
   if (ai.provider !== 'local-rules') {
     const acc: ToolExecutionAccumulator = { effects: {}, toolCalls: [] };
+
+    const runClaude = async (): Promise<string> => {
+      const key = (ai.claudeApiKey || '').trim();
+      if (!key) throw new Error('Sem chave Anthropic Claude');
+      const res = await desktopBridge.llmPostJson(
+        'https://api.anthropic.com/v1/messages',
+        {
+          'Content-Type': 'application/json',
+          'x-api-key': key,
+          'anthropic-version': '2023-06-01',
+        },
+        {
+          model: ai.claudeModel || 'claude-3-5-sonnet-latest',
+          max_tokens: 768,
+          system: buildSystemPrompt(ctx),
+          messages: [
+            ...buildRecentHistory(ctx).map((m) => ({
+              role: m.role === 'assistant' ? 'assistant' : 'user',
+              content: m.content,
+            })),
+            { role: 'user', content: buildTextWithAttachments(input, ctx.attachments) },
+          ],
+        }
+      );
+      if (!res.ok) throw new Error(`Claude HTTP ${res.status}`);
+      const parsed = JSON.parse(res.text) as {
+        content?: Array<{ type?: string; text?: string }>;
+      };
+      const text = (parsed.content || [])
+        .filter((b) => b.type === 'text' && b.text)
+        .map((b) => b.text)
+        .join('\n')
+        .trim();
+      ctx.onStreamToken?.(text || 'Pronto.');
+      return text || 'Pronto.';
+    };
+
+    const runGroqDedicated = async (): Promise<string> => {
+      const key = (ai.groqApiKey || (ai.openaiBaseUrl.includes('groq') ? ai.openaiApiKey : '')).trim();
+      if (!key) throw new Error('Sem chave Groq');
+      const groqCtx: AgentContext = {
+        ...ctx,
+        settings: {
+          ...ctx.settings,
+          ai: {
+            ...ai,
+            openaiBaseUrl: 'https://api.groq.com/openai/v1',
+            openaiModel: ai.groqModel || 'llama-3.3-70b-versatile',
+            openaiApiKey: key,
+          },
+        },
+      };
+      return runOpenAiCompatible(input, groqCtx, acc);
+    };
+
+    if (ai.provider === 'auto-free') {
+      const attempts: Array<{ tag: string; run: () => Promise<string> }> = [];
+      const hasGroq = Boolean(
+        ai.groqApiKey?.trim() || (ai.openaiBaseUrl.includes('groq') && ai.openaiApiKey?.trim())
+      );
+      if (hasGroq) attempts.push({ tag: 'Groq (Auto)', run: runGroqDedicated });
+      if (ai.geminiApiKey?.trim()) {
+        attempts.push({ tag: 'Gemini (Auto)', run: () => runGemini(input, ctx, acc) });
+      }
+      if (ai.nvidiaApiKey?.trim()) {
+        attempts.push({ tag: 'NVIDIA (Auto)', run: () => runNvidiaNim(input, ctx, acc) });
+      }
+      if (ai.openaiApiKey?.trim() && !ai.openaiBaseUrl.includes('groq')) {
+        attempts.push({ tag: 'OpenAI (Auto)', run: () => runOpenAiCompatible(input, ctx, acc) });
+      }
+
+      if (attempts.length === 0) {
+        return {
+          reply:
+            'Conecte pelo menos uma IA grátis (Groq, Gemini ou NVIDIA) na janela em Cérebro (IA) para usar o modo Automático grátis.',
+          actionTag: 'Cérebro',
+          effects: { openSettings: true },
+        };
+      }
+
+      const errors: string[] = [];
+      for (const attempt of attempts) {
+        try {
+          const reply = await attempt.run();
+          return {
+            reply,
+            actionTag: attempt.tag,
+            toolCalls: acc.toolCalls.length ? acc.toolCalls : undefined,
+            whatsappDraft: acc.whatsappDraft,
+            effects: Object.keys(acc.effects).length ? acc.effects : undefined,
+          };
+        } catch (err) {
+          errors.push(`${attempt.tag}: ${err instanceof Error ? err.message : 'falha'}`);
+        }
+      }
+
+      return {
+        reply: `Nenhuma IA grátis respondeu agora (${errors.join(' · ')}). Verifique suas chaves em Cérebro (IA).`,
+        actionTag: 'Erro de IA',
+      };
+    }
+
     try {
       let reply = '';
       let tag = 'IA';
@@ -1581,20 +1763,28 @@ export async function runAgentCommand(rawInput: string, ctx: AgentContext): Prom
       } else if (ai.provider === 'nvidia' && ai.nvidiaApiKey.trim()) {
         tag = 'NVIDIA';
         reply = await runNvidiaNim(input, ctx, acc);
-      } else if (ai.provider === 'openai' && ai.openaiApiKey.trim()) {
-        tag = ai.openaiBaseUrl.includes('groq')
-          ? 'Groq'
-          : ai.openaiBaseUrl.includes('openrouter')
-            ? 'OpenRouter'
-            : 'OpenAI';
-        reply = await runOpenAiCompatible(input, ctx, acc);
+      } else if (ai.provider === 'openai' && (ai.openaiApiKey.trim() || (ai.openaiBaseUrl.includes('groq') && ai.groqApiKey?.trim()))) {
+        if (ai.openaiBaseUrl.includes('groq') && ai.groqApiKey?.trim() && !ai.openaiApiKey.trim()) {
+          tag = 'Groq';
+          reply = await runGroqDedicated();
+        } else {
+          tag = ai.openaiBaseUrl.includes('groq')
+            ? 'Groq'
+            : ai.openaiBaseUrl.includes('openrouter')
+              ? 'OpenRouter'
+              : 'OpenAI';
+          reply = await runOpenAiCompatible(input, ctx, acc);
+        }
       } else if (ai.provider === 'gemini' && ai.geminiApiKey.trim()) {
         tag = 'Gemini';
         reply = await runGemini(input, ctx, acc);
+      } else if (ai.provider === 'claude' && ai.claudeApiKey?.trim()) {
+        tag = 'Claude';
+        reply = await runClaude();
       } else {
         return {
-          reply: 'Adicione uma chave de API em Ajustes ou selecione Ollama local.',
-          actionTag: 'Ajustes',
+          reply: 'Adicione uma chave de API em Cérebro (IA) ou selecione Ollama local.',
+          actionTag: 'Cérebro',
           effects: { openSettings: true },
         };
       }
@@ -1608,7 +1798,7 @@ export async function runAgentCommand(rawInput: string, ctx: AgentContext): Prom
       };
     } catch (err) {
       return {
-        reply: `Falha ao conectar no provedor (${err instanceof Error ? err.message : 'erro de rede'}). Confira endpoint/chave em Ajustes.`,
+        reply: `Falha ao conectar no provedor (${err instanceof Error ? err.message : 'erro de rede'}). Confira endpoint/chave em Cérebro (IA).`,
         actionTag: 'Erro de IA',
       };
     }
@@ -1617,13 +1807,42 @@ export async function runAgentCommand(rawInput: string, ctx: AgentContext): Prom
   // 16. Crisp offline fallback
   if (ctx.attachments && ctx.attachments.length > 0) {
     return {
-      reply: `Recebi ${ctx.attachments.length} ${ctx.attachments.length === 1 ? 'anexo' : 'anexos'} (${ctx.attachments.map((a) => a.name).join(', ')}). Conecte um provedor de IA em Ajustes para analisar arquivos e imagens.`,
+      reply: `Recebi ${ctx.attachments.length} ${ctx.attachments.length === 1 ? 'anexo' : 'anexos'} (${ctx.attachments.map((a) => a.name).join(', ')}). Conecte um provedor de IA em Cérebro (IA) para analisar arquivos e imagens.`,
       actionTag: 'Anexo',
     };
   }
   return {
     reply:
-      'Comando não reconhecido no modo offline. Use "bom dia", "Spotify em 40%", "modo game", "pomodoro" ou conecte uma IA em Ajustes.',
+      'Comando não reconhecido no modo offline. Use "bom dia", "Spotify em 40%", "modo game", "pomodoro" ou conecte uma IA em Cérebro (IA).',
     actionTag: 'Local',
+  };
+}
+
+export async function testAiBrain(
+  settings: NovvaSettings,
+  promptText = 'Oi! Me conta uma curiosidade rápida.'
+): Promise<{ ok: boolean; provider: string; latencyMs: number; reply: string }> {
+  const started = performance.now();
+  const res = await runAgentCommand(promptText, {
+    settings,
+    telemetry: null,
+    tasks: [],
+    memories: [],
+    macros: [],
+    phrases: [],
+    routines: [],
+    customShortcuts: [],
+    webhooks: [],
+    history: [],
+    weather: null,
+    quotes: null,
+  });
+  const latencyMs = Math.max(1, Math.round(performance.now() - started));
+  const failed = res.actionTag === 'Erro de IA' || res.actionTag === 'Cérebro' || res.actionTag === 'Local';
+  return {
+    ok: !failed,
+    provider: res.actionTag || settings.ai.provider,
+    latencyMs,
+    reply: res.reply,
   };
 }

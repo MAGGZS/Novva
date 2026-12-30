@@ -3,7 +3,9 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFile, spawn } = require('node:child_process');
 
-// Local neural offline TTS via Piper (when installed) with automatic detection.
+// Multi-engine TTS bridge:
+// 1. Edge Neural TTS (Microsoft PT-BR Neural voices — free, zero API key!)
+// 2. Local offline Piper TTS (.onnx)
 
 function findPiperBinary() {
   const home = os.homedir();
@@ -52,10 +54,15 @@ async function getPiperStatus() {
   let exe = findPiperBinary();
   if (!exe) {
     exe = await new Promise((resolve) => {
-      execFile(process.platform === 'win32' ? 'where' : 'which', ['piper'], { timeout: 2000, windowsHide: true }, (err, stdout) => {
-        if (err || !stdout) resolve(null);
-        else resolve(String(stdout).trim().split(/\r?\n/)[0] || null);
-      });
+      execFile(
+        process.platform === 'win32' ? 'where' : 'which',
+        ['piper'],
+        { timeout: 2000, windowsHide: true },
+        (err, stdout) => {
+          if (err || !stdout) resolve(null);
+          else resolve(String(stdout).trim().split(/\r?\n/)[0] || null);
+        }
+      );
     });
   }
   const models = findPiperModels(exe);
@@ -120,15 +127,66 @@ async function synthesizePiperWav(text, modelPath) {
         resolve({ ok: false, dataUrl: null, message: 'Falha ao gerar áudio Piper.' });
       });
 
-      child.stdin.write(String(text || '').trim() + '\n', 'utf8');
+      child.stdin.write(String(text || '').slice(0, 600));
       child.stdin.end();
-    } catch {
-      resolve({ ok: false, dataUrl: null, message: 'Erro interno no Piper TTS.' });
+    } catch (err) {
+      resolve({
+        ok: false,
+        dataUrl: null,
+        message: err instanceof Error ? err.message : 'Erro Piper.',
+      });
     }
   });
+}
+
+async function synthesizeEdgeNeural(text, opts = {}) {
+  const cleanText = String(text || '').trim().slice(0, 700);
+  if (!cleanText) return { ok: false, dataUrl: null, message: 'Texto vazio.' };
+
+  const voice = String(opts.voice || 'pt-BR-FranciscaNeural').trim();
+  const rateNum = Number(opts.rate || 1);
+  const ratePct = Math.round((Math.max(0.7, Math.min(1.5, rateNum)) - 1) * 100);
+  const rateStr = `${ratePct >= 0 ? '+' : ''}${ratePct}%`;
+
+  try {
+    const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
+    const tts = new MsEdgeTTS();
+    await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+    const { audioStream } = tts.toStream(cleanText, { rate: rateStr });
+
+    const chunks = [];
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Timeout Edge Neural TTS')), 12000);
+      audioStream.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+      audioStream.on('end', () => {
+        clearTimeout(timeout);
+        resolve();
+      });
+      audioStream.on('error', (err) => {
+        clearTimeout(timeout);
+        reject(err);
+      });
+    });
+
+    if (chunks.length === 0) {
+      return { ok: false, dataUrl: null, message: 'Áudio vazio retornado pelo Edge Neural.' };
+    }
+    const buf = Buffer.concat(chunks);
+    return {
+      ok: true,
+      dataUrl: `data:audio/mpeg;base64,${buf.toString('base64')}`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      dataUrl: null,
+      message: err instanceof Error ? err.message : 'Falha no Edge Neural TTS.',
+    };
+  }
 }
 
 module.exports = {
   getPiperStatus,
   synthesizePiperWav,
+  synthesizeEdgeNeural,
 };

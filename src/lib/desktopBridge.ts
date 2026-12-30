@@ -18,6 +18,8 @@ import type {
   QuickContextPayload,
   TelemetrySnapshot,
   UpdateState,
+  WhatsAppBridgeStatus,
+  WhatsAppContact,
   WindowsTweakId,
   WindowsTweaksState,
 } from '@/types/novva';
@@ -57,6 +59,22 @@ interface DesktopApi {
     text: string,
     modelPath?: string
   ) => Promise<{ ok: boolean; dataUrl: string | null; message?: string }>;
+  speakWithEdge: (
+    text: string,
+    voice?: string,
+    rate?: number
+  ) => Promise<{ ok: boolean; dataUrl: string | null; message?: string }>;
+  waGetStatus: () => Promise<WhatsAppBridgeStatus>;
+  waConnect: () => Promise<WhatsAppBridgeStatus>;
+  waDisconnect: (clearAuth?: boolean) => Promise<WhatsAppBridgeStatus>;
+  waGetContacts: () => Promise<WhatsAppContact[]>;
+  waSend: (
+    phoneOrName: string,
+    message: string
+  ) => Promise<{ ok: boolean; notConnected?: boolean; recipient?: string; message: string }>;
+  onWaStatus: (cb: (status: WhatsAppBridgeStatus) => void) => () => void;
+  lockScreen: () => Promise<{ ok: boolean; message: string }>;
+  setWindowsDnd: (enabled: boolean) => Promise<{ ok: boolean; message: string }>;
   toggleWidgetWindow: (show?: boolean) => Promise<boolean>;
   getWidgetStatus: () => Promise<boolean>;
   openFilePath: (filePath: string) => Promise<{ ok: boolean; message: string }>;
@@ -103,6 +121,7 @@ interface DesktopApi {
   cancelCodingCli: () => Promise<{ ok: boolean; message: string }>;
   onCodingCliEvent: (cb: (ev: CodingCliEvent) => void) => () => void;
   pickFolder: () => Promise<string | null>;
+  pickFile: () => Promise<string | null>;
   getSttStatus: () => Promise<{ ready: boolean; model: string | null; error: string | null }>;
   transcribeAudio: (
     buffer: ArrayBuffer,
@@ -348,6 +367,83 @@ export const desktopBridge = {
   ): Promise<{ ok: boolean; dataUrl: string | null; message?: string }> {
     if (window.novvaDesktop) return window.novvaDesktop.speakWithPiper(text, modelPath);
     return { ok: false, dataUrl: null, message: 'Piper disponível apenas no desktop.' };
+  },
+
+  async speakWithEdge(
+    text: string,
+    voice?: string,
+    rate?: number
+  ): Promise<{ ok: boolean; dataUrl: string | null; message?: string }> {
+    if (window.novvaDesktop) return window.novvaDesktop.speakWithEdge(text, voice, rate);
+    return { ok: false, dataUrl: null, message: 'Edge Neural TTS disponível no app desktop.' };
+  },
+
+  async waGetStatus(): Promise<WhatsAppBridgeStatus> {
+    if (window.novvaDesktop) return window.novvaDesktop.waGetStatus();
+    return {
+      state: 'disconnected',
+      qrDataUrl: null,
+      meName: null,
+      mePhone: null,
+      contactsCount: 0,
+      message: 'Conexão por QR Code funciona no app desktop.',
+    };
+  },
+
+  async waConnect(): Promise<WhatsAppBridgeStatus> {
+    if (window.novvaDesktop) return window.novvaDesktop.waConnect();
+    return {
+      state: 'disconnected',
+      qrDataUrl: null,
+      meName: null,
+      mePhone: null,
+      contactsCount: 0,
+      message: 'Disponível no app desktop.',
+    };
+  },
+
+  async waDisconnect(clearAuth = false): Promise<WhatsAppBridgeStatus> {
+    if (window.novvaDesktop) return window.novvaDesktop.waDisconnect(clearAuth);
+    return {
+      state: 'disconnected',
+      qrDataUrl: null,
+      meName: null,
+      mePhone: null,
+      contactsCount: 0,
+      message: 'Desconectado.',
+    };
+  },
+
+  async waGetContacts(): Promise<WhatsAppContact[]> {
+    if (window.novvaDesktop) return window.novvaDesktop.waGetContacts();
+    return [];
+  },
+
+  async waSend(
+    phoneOrName: string,
+    message: string
+  ): Promise<{ ok: boolean; notConnected?: boolean; recipient?: string; message: string }> {
+    if (window.novvaDesktop) return window.novvaDesktop.waSend(phoneOrName, message);
+    return {
+      ok: false,
+      notConnected: true,
+      message: 'Envio direto WhatsApp disponível no app desktop.',
+    };
+  },
+
+  onWaStatus(cb: (status: WhatsAppBridgeStatus) => void): () => void {
+    if (window.novvaDesktop) return window.novvaDesktop.onWaStatus(cb);
+    return () => {};
+  },
+
+  async lockScreen(): Promise<{ ok: boolean; message: string }> {
+    if (window.novvaDesktop) return window.novvaDesktop.lockScreen();
+    return { ok: false, message: 'Bloqueio disponível no app desktop.' };
+  },
+
+  async setWindowsDnd(enabled: boolean): Promise<{ ok: boolean; message: string }> {
+    if (window.novvaDesktop) return window.novvaDesktop.setWindowsDnd(enabled);
+    return { ok: true, message: enabled ? 'Não Perturbe ativado.' : 'Notificações restauradas.' };
   },
 
   async toggleWidgetWindow(show?: boolean): Promise<boolean> {
@@ -603,6 +699,11 @@ export const desktopBridge = {
 
   async pickFolder(): Promise<string | null> {
     if (window.novvaDesktop) return window.novvaDesktop.pickFolder();
+    return null;
+  },
+
+  async pickFile(): Promise<string | null> {
+    if (window.novvaDesktop) return window.novvaDesktop.pickFile();
     return null;
   },
 

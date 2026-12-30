@@ -14,6 +14,27 @@ let cachedNowPlaying = null;
 let lastMediaFetch = 0;
 let mediaInFlight = null;
 let duckRestoreState = null;
+let cachedDisk = null;
+let lastDiskFetch = 0;
+
+function getDiskSpaceC() {
+  const now = Date.now();
+  if (cachedDisk && now - lastDiskFetch < 60_000) return cachedDisk;
+  lastDiskFetch = now;
+  try {
+    if (typeof fs.statfsSync === 'function') {
+      const targetRoot = process.platform === 'win32' ? 'C:\\' : '/';
+      const st = fs.statfsSync(targetRoot);
+      const total = Number(((st.blocks * st.bsize) / 1024 ** 3).toFixed(0));
+      const free = Number(((st.bavail * st.bsize) / 1024 ** 3).toFixed(0));
+      cachedDisk = { diskFreeGB: free, diskTotalGB: total };
+      return cachedDisk;
+    }
+  } catch {
+    // ignore
+  }
+  return cachedDisk || {};
+}
 
 function runPowerShell(script, timeout = 4500) {
   return new Promise((resolve) => {
@@ -157,11 +178,15 @@ async function getTelemetry(opts = {}) {
     gpu = await fetchGpuInfo();
   }
 
+  const disk = getDiskSpaceC();
+
   return {
     cpu,
     ramPercent,
     ramUsedGB,
     ramTotalGB,
+    diskFreeGB: disk.diskFreeGB,
+    diskTotalGB: disk.diskTotalGB,
     score,
     uptimeSeconds: Math.floor(os.uptime()),
     hostname: os.hostname(),
@@ -245,21 +270,66 @@ const APP_MAP = {
   paint: 'mspaint.exe',
   code: 'code',
   vscode: 'code',
+  'vs code': 'code',
+  cursor: 'cursor',
   spotify: 'spotify:',
   whatsapp: 'whatsapp:',
   chrome: 'chrome.exe',
+  brave: 'brave.exe',
+  firefox: 'firefox.exe',
+  opera: 'opera.exe',
   edge: 'msedge.exe',
   obs: 'obs64.exe',
   discord: 'discord:',
+  slack: 'slack:',
+  teams: 'msteams:',
+  steam: 'steam://open/main',
+  figma: 'https://www.figma.com',
+  notion: 'https://www.notion.so',
+  github: 'https://github.com',
+  gmail: 'https://mail.google.com',
+  youtube: 'https://www.youtube.com',
+  chatgpt: 'https://chatgpt.com',
   settings: 'ms-settings:',
   configuracoes: 'ms-settings:',
 };
+
+function toSpotifyNativeUri(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return 'spotify:';
+  if (/^spotify:/i.test(s)) return s;
+  const webMatch = s.match(
+    /^https?:\/\/open\.spotify\.com\/(?:intl-[a-z]{2}\/)?(track|playlist|album|artist|episode|show)\/([a-zA-Z0-9]+)/i
+  );
+  if (webMatch) {
+    return `spotify:${webMatch[1].toLowerCase()}:${webMatch[2]}`;
+  }
+  return `spotify:search:${encodeURIComponent(s)}`;
+}
 
 async function openTarget(rawTarget) {
   const target = String(rawTarget || '').trim();
   if (!target) return { ok: false, message: 'Destino vazio.' };
 
-  if (/^(https?:|whatsapp:|spotify:|discord:|ms-settings:)/i.test(target)) {
+  if (/^spotify-play:/i.test(target)) {
+    const query = target.slice('spotify-play:'.length).trim();
+    const uri = toSpotifyNativeUri(query);
+    await shell.openExternal(uri);
+    if (/^spotify:(track|playlist|album|episode):/i.test(uri)) {
+      setTimeout(() => {
+        void mediaControl('playpause');
+      }, 1500);
+    }
+    return { ok: true, message: `Tocando no Spotify: ${query || 'Spotify'}` };
+  }
+
+  if (/^https?:\/\/open\.spotify\.com\//i.test(target)) {
+    const uri = toSpotifyNativeUri(target);
+    await shell.openExternal(uri);
+    return { ok: true, message: `Abrindo no Spotify` };
+  }
+
+  if (/^(https?:|whatsapp:|spotify:|discord:|slack:|msteams:|steam:|ms-settings:)/i.test(target)) {
     await shell.openExternal(target);
     return { ok: true, message: `Abrindo ${target}` };
   }
@@ -273,10 +343,10 @@ async function openTarget(rawTarget) {
   const mapped = APP_MAP[key];
 
   if (!mapped) {
-    return { ok: false, message: `Aplicativo "${target}" não está na lista permitida.` };
+    return { ok: false, message: `Aplicativo "${target}" não encontrado. Use um nome conhecido (ex: vscode, chrome, spotify, discord) ou o caminho completo.` };
   }
 
-  if (mapped.endsWith(':')) {
+  if (/^[a-z0-9.+-]+:/i.test(mapped) && !/^[a-z]:\\/i.test(mapped)) {
     await shell.openExternal(mapped);
     return { ok: true, message: `Abrindo ${key}` };
   }
@@ -286,7 +356,7 @@ async function openTarget(rawTarget) {
       detached: true,
       stdio: 'ignore',
       windowsHide: false,
-      shell: mapped === 'code',
+      shell: mapped === 'code' || mapped === 'cursor',
     });
     child.unref();
     return { ok: true, message: `Abrindo ${key}` };
@@ -1357,6 +1427,42 @@ async function openFilePath(filePath) {
   return { ok: !err, message: err || 'Arquivo aberto.' };
 }
 
+async function lockWorkstation() {
+  if (process.platform !== 'win32') {
+    return { ok: false, message: 'Bloqueio rápido disponível no Windows.' };
+  }
+  try {
+    const child = spawn('rundll32.exe', ['user32.dll,LockWorkStation'], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.unref();
+    return { ok: true, message: 'Tela bloqueada.' };
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : 'Falha ao bloquear tela.' };
+  }
+}
+
+async function setWindowsDnd(enabled) {
+  if (process.platform !== 'win32') {
+    return { ok: false, message: 'Não Perturbe disponível no Windows.' };
+  }
+  const val = enabled ? 0 : 1; // 0 = mute toasts (DND ON), 1 = normal toasts
+  const ps = `
+$p = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings'
+if (!(Test-Path $p)) { New-Item -Path $p -Force | Out-Null }
+Set-ItemProperty -Path $p -Name 'NOC_GLOBAL_SETTING_TOASTS_ENABLED' -Type DWord -Value ${val}
+`;
+  const res = await runPowerShell(ps, 3000);
+  return {
+    ok: res.ok,
+    message: enabled
+      ? 'Não Perturbe do Windows ativado (notificações silenciadas).'
+      : 'Notificações do Windows restauradas.',
+  };
+}
+
 function dispose() {
   winWorker.dispose();
 }
@@ -1372,6 +1478,8 @@ module.exports = {
   captureActiveContext,
   fetchCalendarIcs,
   openFilePath,
+  lockWorkstation,
+  setWindowsDnd,
   dispose,
   getAudioSessions,
   setAppVolume,

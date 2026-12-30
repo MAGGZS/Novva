@@ -10,20 +10,26 @@ import {
   Mic,
   MicOff,
   Paperclip,
-  Plus,
-  Trash2,
   Wrench,
   X,
 } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import type { AccentTokens } from '@/lib/accent';
-import { SectionLabel } from '@/components/ui/Primitives';
-import { MemoryMap } from '@/components/MemoryMap';
-import type { ChatAttachment, ChatMessage, MemoryFact, WhatsAppDraft } from '@/types/novva';
+import { NovvaMascot } from '@/components/NovvaMascot';
+import type {
+  AssistantMood,
+  ChatAttachment,
+  ChatMessage,
+  MascotConfig,
+  MemoryFact,
+  WhatsAppDraft,
+} from '@/types/novva';
 
 interface ChatViewProps {
   accent: AccentTokens;
   assistantName: string;
+  mascot?: MascotConfig;
+  mood?: AssistantMood;
   messages: ChatMessage[];
   streamingReply: string | null;
   memories: MemoryFact[];
@@ -40,8 +46,8 @@ interface ChatViewProps {
   onToggleVoice: () => void;
   onQuickPrompt: (prompt: string) => void;
   onConfirmWhatsApp: (messageId: string, draft: WhatsAppDraft) => void;
-  onDeleteMemory: (id: string) => void;
-  onAddMemoryPrompt: () => void;
+  onDeleteMemory?: (id: string) => void;
+  onAddMemoryPrompt?: () => void;
   onClearChat: () => void;
 }
 
@@ -153,9 +159,10 @@ async function convertFilesToAttachments(files: File[], currentCount: number): P
 export function ChatView({
   accent,
   assistantName,
+  mascot,
+  mood = 'idle',
   messages,
   streamingReply,
-  memories,
   privacyBlur,
   prompt,
   attachments,
@@ -169,13 +176,10 @@ export function ChatView({
   onToggleVoice,
   onQuickPrompt,
   onConfirmWhatsApp,
-  onDeleteMemory,
-  onAddMemoryPrompt,
   onClearChat,
 }: ChatViewProps) {
   const endRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [memView, setMemView] = useState<'list' | 'map'>('list');
   const [draggingOver, setDraggingOver] = useState(false);
 
   useEffect(() => {
@@ -245,15 +249,15 @@ export function ChatView({
   const canSend = prompt.trim().length > 0 || attachments.length > 0;
 
   return (
-    <div className="grid h-full min-h-0 grid-cols-1 gap-2.5 sm:grid-cols-12">
-      {/* Main conversation Bento Card + bottom CLI composer */}
+    <div className="flex h-full min-h-0 flex-col">
+      {/* Full-width Conversation Card — Reference Video 2 (frame_010) layout (Memory is its own tab!) */}
       <section
         aria-label="Conversa"
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         className={cn(
-          'bento-card relative flex min-h-0 flex-col rounded-2xl border border-hairline p-3 sm:col-span-8',
+          'bento-card relative flex min-h-0 flex-1 flex-col rounded-2xl border border-hairline p-3.5',
           draggingOver && 'ring-1 ring-inset ring-white/30'
         )}
       >
@@ -265,28 +269,35 @@ export function ChatView({
           </div>
         )}
 
-        <div className="flex shrink-0 items-center justify-between gap-2 pb-2">
-          <div className="flex items-center gap-2">
-            <span className={cn('size-1.5 rounded-full', accent.dot)} />
-            <SectionLabel>Conversa</SectionLabel>
-            {messages.length > 0 && (
-              <span className="rounded-full border border-hairline surface-inset px-1.5 py-0.5 font-mono text-[10px] font-semibold ink-2 tabular-nums">
-                {messages.length}
-              </span>
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-hairline pb-2.5">
+          <div className="flex items-center gap-2.5">
+            {mascot && (
+              <div className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-hairline bg-[#06070c]">
+                <NovvaMascot mood={mood} config={mascot} size={24} />
+              </div>
             )}
+            <div>
+              <div className="font-display text-sm font-extrabold leading-tight ink-1">
+                {assistantName}
+              </div>
+              <div className="flex items-center gap-1 text-[10px] font-medium">
+                <span className={cn('size-1.5 rounded-full', accent.dot)} />
+                <span className={accent.text}>online</span>
+              </div>
+            </div>
           </div>
           {messages.length > 0 && (
             <button
               type="button"
               onClick={onClearChat}
-              className="novva-press rounded-lg border border-hairline surface-inset px-2 py-0.5 text-[10px] font-medium ink-3 hover:border-hairline-strong hover-ink-1"
+              className="novva-press rounded-lg border border-hairline surface-inset px-2.5 py-1 text-[11px] font-medium ink-3 hover:border-hairline-strong hover-ink-1"
             >
               Limpar
             </button>
           )}
         </div>
 
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+        <div className="mt-2.5 min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
           {messages.length === 0 && streamingReply === null ? (
             <div className="flex h-full flex-col items-center justify-center rounded-xl border border-dashed border-hairline bg-white/[0.015] px-4 py-4 text-center">
               <p className="text-xs font-medium ink-2 text-pretty">
@@ -329,10 +340,10 @@ export function ChatView({
 
                   <div
                     className={cn(
-                      'min-w-0 rounded-xl px-3 py-2 text-xs leading-relaxed text-pretty',
+                      'min-w-0 rounded-2xl px-3.5 py-2 text-xs leading-relaxed text-pretty',
                       msg.role === 'user'
-                        ? 'control-contrast'
-                        : 'border border-hairline surface-panel ink-1',
+                        ? cn('border', accent.border, accent.bgSoft, 'ink-1')
+                        : 'border border-hairline surface-inset ink-1',
                       privacyBlur && 'blur-sm select-none'
                     )}
                   >
@@ -569,8 +580,8 @@ export function ChatView({
               onClick={onToggleVoice}
               aria-label={listening ? 'Parar escuta' : 'Falar comando'}
               className={cn(
-                'novva-press flex size-7 shrink-0 items-center justify-center rounded-lg',
-                listening ? accent.bgSolid : 'ink-3 hover:bg-white/5 hover-ink-1'
+                'novva-press flex size-7 shrink-0 items-center justify-center rounded-full',
+                accent.bgSolid
               )}
             >
               {listening ? <MicOff className="size-3.5" /> : <Mic className="size-3.5" />}
@@ -581,8 +592,8 @@ export function ChatView({
               disabled={!canSend}
               aria-label="Enviar mensagem"
               className={cn(
-                'novva-press flex size-7 shrink-0 items-center justify-center rounded-lg transition-opacity',
-                canSend ? 'control-contrast' : 'surface-panel ink-4 opacity-50'
+                'novva-press flex size-7 shrink-0 items-center justify-center rounded-full transition-opacity',
+                canSend ? accent.bgSolid : 'surface-panel ink-4 opacity-50'
               )}
             >
               <ArrowUp className="size-3.5" />
@@ -590,84 +601,6 @@ export function ChatView({
           </form>
         </div>
       </section>
-
-      {/* Local Memory Bento Card */}
-      <aside
-        aria-label="Memória local"
-        className="bento-card flex min-h-0 flex-col rounded-2xl border border-hairline p-3 sm:col-span-4"
-      >
-        <div className="flex shrink-0 items-center justify-between gap-1.5 pb-2">
-          <div className="flex items-center gap-1.5">
-            <SectionLabel>Memória</SectionLabel>
-            <span className="rounded-full border border-hairline surface-inset px-1.5 py-0.5 font-mono text-[10px] font-semibold ink-2 tabular-nums">
-              {memories.length}
-            </span>
-          </div>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setMemView((v) => (v === 'list' ? 'map' : 'list'))}
-              className={cn(
-                'novva-press focus-ring rounded-lg border px-2 py-0.5 text-[10px] font-medium',
-                memView === 'map'
-                  ? cn(accent.border, accent.bgSoft, accent.text)
-                  : 'border-hairline surface-inset ink-3 hover-ink-1'
-              )}
-            >
-              {memView === 'map' ? 'Lista' : 'Mapa'}
-            </button>
-            <button
-              type="button"
-              onClick={onAddMemoryPrompt}
-              aria-label="Salvar nova memória"
-              className="novva-press focus-ring flex size-6 items-center justify-center rounded-lg border border-hairline surface-inset ink-3 hover:border-hairline-strong hover-ink-1"
-            >
-              <Plus className="size-3.5" />
-            </button>
-          </div>
-        </div>
-
-        {memView === 'map' ? (
-          <div className="min-h-0 flex-1 overflow-hidden rounded-xl border border-hairline surface-inset">
-            <MemoryMap
-              memories={memories}
-              accent={accent}
-              privacyBlur={privacyBlur}
-              onDeleteMemory={onDeleteMemory}
-            />
-          </div>
-        ) : (
-          <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
-            {memories.length === 0 ? (
-              <div className="flex h-full min-h-[92px] flex-col items-center justify-center rounded-xl border border-dashed border-hairline bg-white/[0.015] px-3 py-4 text-center">
-                <p className="text-xs font-medium ink-2">Sem memórias salvas</p>
-                <p className="mt-1 text-[11px] ink-4 text-pretty">
-                  Digite &quot;lembra que ...&quot; para guardar preferências locais.
-                </p>
-              </div>
-            ) : (
-              memories.map((mem) => (
-                <div
-                  key={mem.id}
-                  className="group flex items-start justify-between gap-2 rounded-xl border border-hairline surface-inset px-2.5 py-2 text-xs ink-2 hover:border-hairline-strong"
-                >
-                  <span className={cn('text-pretty', privacyBlur && 'blur-sm select-none')}>
-                    {mem.text}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteMemory(mem.id)}
-                    aria-label={`Remover memória: ${mem.text}`}
-                    className="shrink-0 ink-4 opacity-0 transition-opacity hover:text-rose-400 group-hover:opacity-100 focus:opacity-100"
-                  >
-                    <Trash2 className="size-3.5" />
-                  </button>
-                </div>
-              ))
-            )}
-          </div>
-        )}
-      </aside>
     </div>
   );
 }

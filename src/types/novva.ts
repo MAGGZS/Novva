@@ -1,4 +1,56 @@
-export type TabId = 'now' | 'chat' | 'system' | 'workspace' | 'studio';
+export type TabId =
+  | 'now'
+  | 'chat'
+  | 'memory'
+  | 'tasks'
+  | 'reminders'
+  | 'habits'
+  | 'timers'
+  | 'music'
+  | 'clipboard'
+  | 'routines'
+  | 'system'
+  | 'studio'
+  | 'workspace';
+
+export type WindowSectionId =
+  | 'home'
+  | 'chat'
+  | 'memory'
+  | 'tasks'
+  | 'personalize'
+  | 'brain'
+  | 'functions'
+  | 'voice'
+  | 'notch'
+  | 'routines'
+  | 'system'
+  | 'studio'
+  | 'connections';
+
+export type HoverWidgetId =
+  | 'spotify'
+  | 'weather'
+  | 'memory'
+  | 'clock'
+  | 'tasks'
+  | 'quotes'
+  | 'quickActions';
+
+export type HoverWidgetSize = 'compact' | 'wide';
+
+export interface HoverWidgetConfig {
+  id: HoverWidgetId;
+  enabled: boolean;
+  size: HoverWidgetSize;
+}
+
+export interface CustomShortcutItem {
+  id: string;
+  name: string;
+  target: string;
+  createdAt: number;
+}
 
 export type BarShape = 'notch' | 'island' | 'capsule';
 
@@ -46,12 +98,14 @@ export type MascotAccessory =
 export interface MascotConfig {
   bodyColor: string;
   eyeColor: string;
+  visorColor?: string;
   eyeStyle: MascotEyeStyle;
   accessory: MascotAccessory;
   blinkEnabled: boolean;
   eyeTracking: boolean;
   blushEnabled: boolean;
   scale: number; // 0.85 to 1.25
+  notchSize?: 'sm' | 'md' | 'lg';
 }
 
 export type PillWidgetId =
@@ -98,9 +152,38 @@ export interface BarCustomization {
   pillCustomText: string;
   pillDivider: PillDividerStyle;
   pillAutoWidth: boolean;
+  hoverPreviewEnabled: boolean;
+  hoverPreviewLayout: 'row' | 'grid';
+  hoverPreviewColumns: 2 | 3;
+  hoverPreviewWidth: number; // 460..920
+  hoverWidgets: HoverWidgetConfig[];
 }
 
-export type AiProviderType = 'local-rules' | 'ollama' | 'nvidia' | 'openai' | 'gemini';
+export type AiProviderType =
+  | 'auto-free'
+  | 'local-rules'
+  | 'ollama'
+  | 'nvidia'
+  | 'openai'
+  | 'gemini'
+  | 'claude';
+
+export type TtsEngine = 'edge' | 'piper' | 'browser';
+
+export interface WhatsAppContact {
+  jid: string;
+  name: string;
+  phone: string;
+}
+
+export interface WhatsAppBridgeStatus {
+  state: 'disconnected' | 'connecting' | 'qr' | 'connected';
+  qrDataUrl: string | null;
+  meName: string | null;
+  mePhone: string | null;
+  contactsCount: number;
+  message?: string;
+}
 
 export type PowerPlanId = 'balanced' | 'high-performance' | 'power-saver';
 
@@ -213,6 +296,8 @@ export interface TelemetrySnapshot {
   ramPercent: number;
   ramUsedGB: number;
   ramTotalGB: number;
+  diskFreeGB?: number;
+  diskTotalGB?: number;
   score: number;
   uptimeSeconds: number;
   hostname: string;
@@ -222,10 +307,13 @@ export interface TelemetrySnapshot {
   processes: ProcessInfo[];
 }
 
+export type TaskPriority = 'normal' | 'medium' | 'high';
+
 export interface TaskItem {
   id: string;
   title: string;
   time?: string;
+  priority?: TaskPriority;
   done: boolean;
   createdAt: number;
   todoistId?: string;
@@ -245,9 +333,13 @@ export interface HabitItem {
   unit: string;
 }
 
+export type MemoryCategory = 'pessoas' | 'trabalho' | 'rotina' | 'datas' | 'gostos' | 'outras';
+
 export interface MemoryFact {
   id: string;
   text: string;
+  category?: MemoryCategory;
+  links?: string[];
   createdAt: number;
 }
 
@@ -313,7 +405,7 @@ export interface CodingCliEvent {
 
 export interface RoutineStep {
   id: string;
-  type: 'command' | 'open' | 'timer' | 'webhook';
+  type: 'command' | 'open' | 'spotify' | 'timer' | 'webhook';
   value: string;
 }
 
@@ -383,8 +475,13 @@ export interface AiProviderConfig {
   openaiBaseUrl: string;
   openaiModel: string;
   openaiApiKey: string;
+  groqApiKey: string;
+  groqModel: string;
   geminiModel: string;
   geminiApiKey: string;
+  claudeApiKey?: string;
+  claudeModel?: string;
+  sttMode?: 'best' | 'local';
 }
 
 export type UpdateStatus =
@@ -431,9 +528,12 @@ export interface NovvaSettings {
   voiceReply: boolean;
   voiceRate: number;
   voiceName: string;
+  ttsEngine?: TtsEngine;
+  edgeVoice?: string;
   piperEnabled: boolean;
   piperModelPath: string;
   audioDucking: boolean;
+  focusMuteNotifications?: boolean;
   micDeviceId: string;
   callSound: CallSoundId;
   clipboardMediaWatch: boolean;
@@ -464,6 +564,7 @@ export interface NovvaPersistedState {
   phrases: CustomPhrase[];
   reminders: ReminderItem[];
   routines: CustomRoutine[];
+  customShortcuts: CustomShortcutItem[];
   webhooks: WebhookIntegration[];
   whatsappPins: WhatsAppPinnedItem[];
   clipboardHistory: ClipboardEntry[];

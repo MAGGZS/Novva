@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { motion } from 'motion/react';
+import { memo, useEffect, useRef, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import type { AssistantMood, MascotAccessory, MascotConfig, MascotEyeStyle } from '@/types/novva';
 
 export const MASCOT_MOOD_LABELS: Record<AssistantMood, string> = {
@@ -304,14 +304,22 @@ function renderAccessory(acc: MascotAccessory) {
   }
 }
 
-export function NovvaMascot({ mood, config, size = 26, className }: NovvaMascotProps) {
+export const NovvaMascot = memo(function NovvaMascot({
+  mood,
+  config,
+  size = 26,
+  className,
+}: NovvaMascotProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const gazeGroupRef = useRef<SVGGElement | null>(null);
+  const centerRef = useRef<{ cx: number; cy: number } | null>(null);
+  const prefersReducedMotion = useReducedMotion();
   const [blinking, setBlinking] = useState(false);
-  const [gaze, setGaze] = useState({ x: 0, y: 0 });
 
-  // Natural randomized blink every 3.4s - 6.2s (zero idle 60fps repaint!)
+  // Natural randomized blink every 3.4s - 6.2s (respects reduced motion)
   useEffect(() => {
     const canBlink =
+      !prefersReducedMotion &&
       config.blinkEnabled &&
       ['idle', 'listening', 'speaking', 'thinking', 'angry'].includes(mood);
     if (!canBlink) {
@@ -334,7 +342,6 @@ export function NovvaMascot({ mood, config, size = 26, className }: NovvaMascotP
         t2 = window.setTimeout(() => {
           if (cancelled) return;
           setBlinking(false);
-          // Occasional natural double-blink (18% chance)
           if (Math.random() < 0.18) {
             t1 = window.setTimeout(() => {
               if (cancelled) return;
@@ -359,41 +366,62 @@ export function NovvaMascot({ mood, config, size = 26, className }: NovvaMascotP
       if (t1) window.clearTimeout(t1);
       if (t2) window.clearTimeout(t2);
     };
-  }, [config.blinkEnabled, mood]);
+  }, [config.blinkEnabled, mood, prefersReducedMotion]);
 
-  // Subtle cursor eye-tracking (follows mouse gently within +-1.8px)
+  // Zero-re-render GPU eye-tracking: caches bounding box & mutates SVG transform directly inside rAF
   useEffect(() => {
-    if (!config.eyeTracking) {
-      setGaze({ x: 0, y: 0 });
+    const groupEl = gazeGroupRef.current;
+    if (!config.eyeTracking || prefersReducedMotion) {
+      if (groupEl) groupEl.style.transform = 'translate3d(0px, 0px, 0px)';
       return;
     }
+
+    const updateCenter = () => {
+      const el = svgRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        centerRef.current = { cx: rect.left + rect.width / 2, cy: rect.top + rect.height / 2 };
+      }
+    };
+
+    updateCenter();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateCenter) : null;
+    if (ro && svgRef.current) ro.observe(svgRef.current);
+    window.addEventListener('resize', updateCenter, { passive: true });
+
     let raf = 0;
+    let lastX = 0;
+    let lastY = 0;
     const onMove = (e: PointerEvent) => {
-      if (raf) return;
+      if (document.hidden || raf) return;
+      lastX = e.clientX;
+      lastY = e.clientY;
       raf = window.requestAnimationFrame(() => {
         raf = 0;
-        const el = svgRef.current;
-        if (!el) return;
-        const rect = el.getBoundingClientRect();
-        const cx = rect.left + rect.width / 2;
-        const cy = rect.top + rect.height / 2;
-        const dx = e.clientX - cx;
-        const dy = e.clientY - cy;
+        const target = gazeGroupRef.current;
+        if (!target) return;
+        if (!centerRef.current) updateCenter();
+        const c = centerRef.current;
+        if (!c) return;
+        const dx = lastX - c.cx;
+        const dy = lastY - c.cy;
         const dist = Math.hypot(dx, dy) || 1;
         const factor = Math.min(1, dist / 320);
-        setGaze({
-          x: Number(((dx / dist) * 1.75 * factor).toFixed(2)),
-          y: Number(((dy / dist) * 1.35 * factor).toFixed(2)),
-        });
+        const gx = ((dx / dist) * 1.75 * factor).toFixed(2);
+        const gy = ((dy / dist) * 1.35 * factor).toFixed(2);
+        target.style.transform = `translate3d(${gx}px, ${gy}px, 0px)`;
       });
     };
 
     window.addEventListener('pointermove', onMove, { passive: true });
     return () => {
       window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('resize', updateCenter);
+      ro?.disconnect();
       if (raf) window.cancelAnimationFrame(raf);
     };
-  }, [config.eyeTracking]);
+  }, [config.eyeTracking, prefersReducedMotion]);
 
   const finalSize = Math.round(size * (config.scale || 1));
   const showBlush = config.blushEnabled && ['happy', 'laugh', 'love', 'done'].includes(mood);
@@ -408,20 +436,22 @@ export function NovvaMascot({ mood, config, size = 26, className }: NovvaMascotP
       className={className}
       aria-hidden="true"
       animate={
-        mood === 'happy' || mood === 'laugh'
-          ? { y: [0, -1.5, 0] }
-          : mood === 'angry'
-            ? { x: [0, -1.2, 1.2, 0] }
-            : mood === 'surprised'
-              ? { scale: [1, 1.07, 1] }
-              : { x: 0, y: 0, scale: 1 }
+        prefersReducedMotion
+          ? { x: 0, y: 0, scale: 1 }
+          : mood === 'happy' || mood === 'laugh'
+            ? { y: [0, -1.5, 0] }
+            : mood === 'angry'
+              ? { x: [0, -1.2, 1.2, 0] }
+              : mood === 'surprised'
+                ? { scale: [1, 1.07, 1] }
+                : { x: 0, y: 0, scale: 1 }
       }
       transition={
         mood === 'happy' || mood === 'laugh'
           ? { duration: 0.45, repeat: 2, ease: 'easeInOut' }
           : mood === 'angry'
             ? { duration: 0.22, repeat: 2 }
-            : { duration: 0.25 }
+            : { duration: 0.2 }
       }
     >
       {/* Pure spherical orb body ("bolinha") */}
@@ -434,6 +464,19 @@ export function NovvaMascot({ mood, config, size = 26, className }: NovvaMascotP
         strokeWidth={1}
       />
 
+      {/* Optional visor face plate (when user selects a visor tint distinct from default) */}
+      {config.visorColor && config.visorColor !== 'none' && config.visorColor !== '#111219' && (
+        <rect
+          x={8.2}
+          y={13}
+          width={23.6}
+          height={13}
+          rx={6.5}
+          fill={config.visorColor}
+          opacity={0.92}
+        />
+      )}
+
       {/* Soft blush cheeks on joyful moods */}
       {showBlush && (
         <g opacity={0.42}>
@@ -442,11 +485,12 @@ export function NovvaMascot({ mood, config, size = 26, className }: NovvaMascotP
         </g>
       )}
 
-      {/* Eyes with subtle cursor gaze + crisp organic blink */}
+      {/* Eyes with zero-rerender GPU gaze + crisp organic blink */}
       <g
+        ref={gazeGroupRef}
         style={{
-          transform: `translate(${gaze.x}px, ${gaze.y}px)`,
-          transition: 'transform 110ms ease-out',
+          transform: 'translate3d(0px, 0px, 0px)',
+          transition: 'transform 90ms ease-out',
         }}
       >
         <g
@@ -454,7 +498,7 @@ export function NovvaMascot({ mood, config, size = 26, className }: NovvaMascotP
             transformBox: 'fill-box',
             transformOrigin: 'center',
             transform: blinking ? 'scaleY(0.08)' : 'scaleY(1)',
-            transition: 'transform 95ms ease-in-out',
+            transition: 'transform 90ms ease-in-out',
           }}
         >
           {renderEyesForMood(mood, config.eyeStyle, config.eyeColor)}
@@ -520,4 +564,4 @@ export function NovvaMascot({ mood, config, size = 26, className }: NovvaMascotP
       {renderAccessory(config.accessory)}
     </motion.svg>
   );
-}
+});

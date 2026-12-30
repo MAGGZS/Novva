@@ -25,11 +25,11 @@
     --novva-control-bg: #f2f4ff;
     --novva-control-fg: #07080d;
 
-    /* Four-tier Ink Hierarchy */
+    /* Four-tier Ink Hierarchy (WCAG AA compliant) */
     --novva-ink-1: #f2f4ff;
-    --novva-ink-2: #aeb4d0;
-    --novva-ink-3: #767c99;
-    --novva-ink-4: #4b5068;
+    --novva-ink-2: #b9bfd8;
+    --novva-ink-3: #9096b4;
+    --novva-ink-4: #7b819e;
 
     /* Silky Physics Motion Curves */
     --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
@@ -65,6 +65,11 @@
   button,
   [role="button"] {
     cursor: pointer;
+  }
+
+  :where(button, a, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--novva-ring);
+    outline-offset: 2px;
   }
 
   /* Quiet theme-aware scrollbars */
@@ -103,10 +108,10 @@
   letter-spacing: -0.025em;
 }
 
-/* Silky tactile press feedback — compositor only */
+/* Silky tactile press feedback — compositor & lightweight transitions only */
 .novva-press {
-  transition: transform 140ms var(--ease-out-strong), background-color 160ms ease,
-    border-color 160ms ease, color 160ms ease, opacity 160ms ease, box-shadow 180ms ease;
+  transition: transform 130ms var(--ease-out-strong), background-color 140ms ease,
+    border-color 140ms ease, color 140ms ease, opacity 140ms ease;
 }
 
 .novva-press:active:not(:disabled) {
@@ -220,7 +225,8 @@
     transform: none;
   }
   .novva-orbit,
-  .novva-orbit-rev {
-    animation: none;
+  .novva-orbit-rev,
+  .animate-pulse {
+    animation: none !important;
   }
 }

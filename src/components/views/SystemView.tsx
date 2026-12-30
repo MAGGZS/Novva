@@ -1,11 +1,33 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Gamepad2, RefreshCw, RotateCcw, ShieldCheck, Trash2, Volume2, VolumeX, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Calculator,
+  CheckCircle2,
+  ChevronRight,
+  FolderOpen,
+  Gamepad2,
+  ListChecks,
+  Loader2,
+  Monitor,
+  RefreshCw,
+  RotateCcw,
+  ScanSearch,
+  Scissors,
+  ShieldCheck,
+  Sparkles,
+  Terminal,
+  Trash2,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import { cn } from '@/lib/cn';
 import type { AccentTokens } from '@/lib/accent';
+import { NovvaMascot } from '@/components/NovvaMascot';
 import type {
   AudioSession,
   DeepOptimizeResult,
   GameModeProResult,
+  MascotConfig,
   PowerPlanId,
   ProcessInfo,
   TelemetrySnapshot,
@@ -24,14 +46,25 @@ import { desktopBridge } from '@/lib/desktopBridge';
 
 interface SystemViewProps {
   accent: AccentTokens;
+  mascot?: MascotConfig;
   telemetry: TelemetrySnapshot | null;
   cpuHistory: number[];
   ramHistory: number[];
   gameModeActive: boolean;
   onToggleGameMode: (active: boolean) => void;
   onRefresh: () => void;
+  onNavigate?: (tab: 'tasks' | 'studio') => void;
   onStatusFeedback: (message: string) => void;
 }
+
+const SCAN_STEPS = [
+  'Olhando a memória',
+  'Vendo quem usa o processador',
+  'Conferindo GPU e temperatura',
+  'Procurando arquivos temporários',
+  'Conferindo plano de energia e ajustes',
+  'Calculando nota de saúde do PC',
+];
 
 const TWEAKS: Array<{ id: WindowsTweakId; title: string; detail: string }> = [
   { id: 'game-mode', title: 'Modo Jogo do Windows', detail: 'Prioriza o app em foco' },
@@ -42,15 +75,24 @@ const TWEAKS: Array<{ id: WindowsTweakId; title: string; detail: string }> = [
 
 export function SystemView({
   accent,
+  mascot,
   telemetry,
   cpuHistory,
   ramHistory,
   gameModeActive,
   onToggleGameMode,
   onRefresh,
+  onNavigate,
   onStatusFeedback,
 }: SystemViewProps) {
+  const [sysMode, setSysMode] = useState<'overview' | 'advanced'>('overview');
   const [rightPane, setRightPane] = useState<'audio' | 'game'>('audio');
+  const [scanOpen, setScanOpen] = useState(false);
+  const [scanProgress, setScanProgress] = useState(0);
+  const [scanStepIdx, setScanStepIdx] = useState(0);
+  const [scanTicker, setScanTicker] = useState('');
+  const scanCancelRef = useRef(false);
+  const [scanDone, setScanDone] = useState(false);
   const [tempScan, setTempScan] = useState<{ mb: number; filesCount: number } | null>(null);
   const [cleaning, setCleaning] = useState(false);
   const [processToKill, setProcessToKill] = useState<ProcessInfo | null>(null);
@@ -160,10 +202,413 @@ export function SystemView({
     onStatusFeedback(res.message);
   };
 
+  const startPcScan = async () => {
+    scanCancelRef.current = false;
+    setScanOpen(true);
+    setScanDone(false);
+    setScanProgress(6);
+    setScanStepIdx(0);
+    setScanTicker('Inicializando telemetria...');
+
+    const stepTargets = [18, 36, 54, 74, 88, 100];
+    for (let i = 0; i < SCAN_STEPS.length; i += 1) {
+      if (scanCancelRef.current) return;
+      setScanStepIdx(i);
+      if (i === 0) {
+        onRefresh();
+        setScanTicker(`CPU ${telemetry?.cpu ?? 0}% · RAM ${telemetry?.ramUsedGB ?? 0}/${telemetry?.ramTotalGB ?? 0} GB`);
+      } else if (i === 1) {
+        onRefresh();
+        const top = telemetry?.processes[0];
+        setScanTicker(top ? `Processo topo: ${top.name} (${top.memMB} MB)` : 'Inspecionando processos ativos...');
+      } else if (i === 2) {
+        setScanTicker(
+          typeof telemetry?.diskFreeGB === 'number'
+            ? `Disco C: ${telemetry.diskFreeGB} GB livres de ${telemetry.diskTotalGB ?? '--'} GB`
+            : 'Verificando disco local...'
+        );
+      } else if (i === 3) {
+        setScanTicker('Varrendo %TEMP% do Windows...');
+        const res = await desktopBridge.scanTemp();
+        if (scanCancelRef.current) return;
+        if (res.ok) {
+          setTempScan({ mb: res.mb, filesCount: res.filesCount });
+          setScanTicker(`${res.filesCount} arquivos temporários (${res.mb} MB)`);
+        }
+      } else if (i === 4) {
+        const p = await desktopBridge.getPowerPlan();
+        if (scanCancelRef.current) return;
+        setPowerPlan(p.active);
+        setScanTicker(`Plano de energia: ${p.raw || p.active}`);
+      } else {
+        setScanTicker(`Nota de saúde calculada: ${telemetry?.score ?? 85}/100`);
+      }
+      await new Promise((r) => window.setTimeout(r, 340));
+      if (scanCancelRef.current) return;
+      setScanProgress(stepTargets[i]);
+    }
+    setScanDone(true);
+  };
+
+  if (scanOpen) {
+    const radius = 48;
+    const circumference = 2 * Math.PI * radius;
+    const dashOffset = circumference * (1 - scanProgress / 100);
+    const heaviest = telemetry?.processes[0];
+
+    return (
+      <div className="bento-card flex h-full min-h-0 flex-col items-center justify-center gap-5 rounded-2xl border border-hairline p-5">
+        <div className="flex w-full max-w-xl flex-col items-center gap-5 sm:flex-row sm:items-center sm:justify-center">
+          {/* Circular Mascot Progress Ring — inspired by Reference Video 1 */}
+          <div className="flex flex-col items-center gap-2">
+            <div className="relative flex size-32 items-center justify-center">
+              <svg className="-rotate-90 size-32" viewBox="0 0 112 112" aria-hidden="true">
+                <circle
+                  cx="56"
+                  cy="56"
+                  r={radius}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.08)"
+                  strokeWidth="6"
+                />
+                <circle
+                  cx="56"
+                  cy="56"
+                  r={radius}
+                  fill="none"
+                  stroke={accent.stroke}
+                  strokeWidth="6"
+                  strokeLinecap="round"
+                  strokeDasharray={circumference}
+                  strokeDashoffset={dashOffset}
+                  className="transition-[stroke-dashoffset] duration-300"
+                />
+              </svg>
+              <div className="absolute flex items-center justify-center">
+                {mascot ? (
+                  <NovvaMascot
+                    mood={scanDone ? 'done' : 'thinking'}
+                    config={mascot}
+                    size={54}
+                  />
+                ) : (
+                  <ScanSearch className={cn('size-10', accent.text)} />
+                )}
+              </div>
+            </div>
+            <span className={cn('font-mono text-sm font-bold tabular-nums', accent.text)}>
+              {scanProgress}%
+            </span>
+          </div>
+
+          {/* Live Step Checklist */}
+          <div className="min-w-0 flex-1 space-y-2.5">
+            <div>
+              <h3 className="font-display text-lg font-extrabold ink-1">
+                {scanDone ? 'Verificação concluída!' : 'Verificando seu PC...'}
+              </h3>
+              <p className="text-xs ink-3">
+                {scanDone
+                  ? `Nota ${telemetry?.score ?? '--'}/100 · RAM ${telemetry?.ramUsedGB ?? '--'}/${telemetry?.ramTotalGB ?? '--'} GB · ${tempScan?.mb ?? 0} MB temporários`
+                  : scanTicker || 'Analisando memória, disco e arquivos temporários...'}
+              </p>
+              {!scanDone && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    scanCancelRef.current = true;
+                    setScanOpen(false);
+                  }}
+                  className="mt-1.5 rounded-lg border border-hairline surface-inset px-2.5 py-1 text-[11px] font-medium ink-3 hover:border-hairline-strong hover-ink-1"
+                >
+                  Cancelar verificação
+                </button>
+              )}
+            </div>
+
+            <ul className="space-y-1.5">
+              {SCAN_STEPS.map((label, idx) => {
+                const done = scanDone || idx < scanStepIdx;
+                const active = !scanDone && idx === scanStepIdx;
+                return (
+                  <li
+                    key={label}
+                    className={cn(
+                      'flex items-center gap-2 text-xs transition-colors',
+                      done ? 'ink-2' : active ? 'font-semibold ink-1' : 'ink-4'
+                    )}
+                  >
+                    {done ? (
+                      <CheckCircle2 className={cn('size-3.5 shrink-0', accent.text)} />
+                    ) : active ? (
+                      <Loader2 className={cn('size-3.5 shrink-0 animate-spin', accent.text)} />
+                    ) : (
+                      <span className="size-3.5 shrink-0 rounded-full border border-hairline" />
+                    )}
+                    <span className="truncate">{label}</span>
+                  </li>
+                );
+              })}
+            </ul>
+
+            {scanDone && (
+              <div className="space-y-2 pt-1">
+                {heaviest && (
+                  <div className="rounded-xl border border-hairline surface-inset px-3 py-1.5 text-[11px] ink-2">
+                    Maior consumo agora:{' '}
+                    <span className="font-mono font-semibold ink-1">
+                      {heaviest.name} ({heaviest.memMB} MB)
+                    </span>
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  {tempScan && tempScan.filesCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setScanOpen(false);
+                        setConfirmCleanOpen(true);
+                      }}
+                      className={cn(
+                        'novva-press inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold',
+                        accent.bgSolid
+                      )}
+                    >
+                      <Trash2 className="size-3.5" />
+                      Limpar {tempScan.mb} MB
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setScanOpen(false)}
+                    className="novva-press rounded-xl border border-hairline surface-inset px-3 py-1.5 text-xs font-semibold ink-1 hover:border-hairline-strong"
+                  >
+                    Ver detalhes completos
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const formatUptime = (sec?: number) => {
+    if (!sec || sec <= 0) return 'Online';
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    return `Ligado há ${h}h ${m}min`;
+  };
+
+  if (sysMode === 'overview') {
+    const quickTiles = [
+      {
+        label: 'Bloquear PC',
+        icon: Monitor,
+        color: 'ink-2',
+        onClick: async () => {
+          const res = await desktopBridge.lockScreen();
+          onStatusFeedback(res.message);
+        },
+      },
+      {
+        label: 'Captura',
+        icon: Scissors,
+        color: 'ink-2',
+        onClick: () => onNavigate?.('studio'),
+      },
+      {
+        label: 'Arquivos',
+        icon: FolderOpen,
+        color: 'ink-2',
+        onClick: async () => {
+          const res = await desktopBridge.openTarget('explorer');
+          onStatusFeedback(res.message);
+        },
+      },
+      {
+        label: 'Calculadora',
+        icon: Calculator,
+        color: 'ink-2',
+        onClick: async () => {
+          const res = await desktopBridge.openTarget('calc');
+          onStatusFeedback(res.message);
+        },
+      },
+      {
+        label: 'Organizar',
+        icon: Sparkles,
+        color: 'ink-2',
+        onClick: async () => {
+          const res = await desktopBridge.organizeDesktop();
+          onStatusFeedback(res.message);
+        },
+      },
+      {
+        label: 'Tarefas',
+        icon: ListChecks,
+        color: 'ink-2',
+        onClick: () => onNavigate?.('tasks'),
+      },
+      {
+        label: 'Agentes CLI',
+        icon: Terminal,
+        color: 'ink-2',
+        onClick: () => onNavigate?.('studio'),
+      },
+      {
+        label: gameModeActive ? 'Game ON' : 'Modo Game',
+        icon: Gamepad2,
+        color: gameModeActive ? accent.text : 'ink-2',
+        onClick: () => void handleProMaxToggle(!gameModeActive),
+      },
+    ];
+
+    return (
+      <div className="flex h-full min-h-0 flex-col gap-3">
+        {/* Header — Reference Video 1 (frame_001) */}
+        <div className="flex shrink-0 items-end justify-between gap-2">
+          <div>
+            <h2 className="font-display text-xl font-extrabold leading-tight ink-1">Meu PC</h2>
+            <p className="text-xs ink-3">
+              {typeof telemetry?.diskFreeGB === 'number'
+                ? `Disco C: ${telemetry.diskFreeGB} GB livres · `
+                : `RAM ${telemetry ? `${telemetry.ramUsedGB}/${telemetry.ramTotalGB} GB` : '--'} · `}
+              {formatUptime(telemetry?.uptimeSeconds)}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSysMode('advanced')}
+            className="novva-press rounded-lg border border-hairline surface-inset px-2.5 py-1 text-[11px] font-semibold ink-2 hover:border-hairline-strong hover-ink-1"
+          >
+            Processos e Áudio
+          </button>
+        </div>
+
+        {/* Big Green Highlight Banner "Verificar meu PC" — exact match to frame_001 */}
+        <button
+          type="button"
+          onClick={() => void startPcScan()}
+          className={cn(
+            'novva-press focus-ring flex shrink-0 items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition-transform',
+            accent.border,
+            accent.bgSoft
+          )}
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            {mascot ? (
+              <NovvaMascot mood="happy" config={mascot} size={32} />
+            ) : (
+              <ScanSearch className={cn('size-6', accent.text)} />
+            )}
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-sm font-extrabold ink-1">
+                <ScanSearch className={cn('size-4', accent.text)} />
+                Verificar meu PC
+              </div>
+              <div className="truncate text-xs ink-2">
+                Vejo o que está travando e limpo o lixo
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="size-4 shrink-0 ink-2" />
+        </button>
+
+        {/* CPU + Memória clean wide progress bars */}
+        <div className="bento-card grid shrink-0 grid-cols-2 gap-4 rounded-2xl border border-hairline p-3.5">
+          <div>
+            <div className="flex items-baseline justify-between">
+              <span className="text-xs font-bold ink-1">CPU</span>
+              <span className="font-mono text-xs font-semibold ink-2 tabular-nums">
+                {telemetry ? `${telemetry.cpu}%` : '--'}
+              </span>
+            </div>
+            <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-track">
+              <div
+                className="h-full rounded-full bg-white/90 transition-[width] duration-300"
+                style={{ width: `${Math.min(100, telemetry?.cpu ?? 0)}%` }}
+              />
+            </div>
+          </div>
+          <div>
+            <div className="flex items-baseline justify-between">
+              <span className="text-xs font-bold ink-1">Memória</span>
+              <span className="font-mono text-xs font-semibold ink-2 tabular-nums">
+                {telemetry ? `${telemetry.ramPercent}%` : '--'}
+              </span>
+            </div>
+            <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-track">
+              <div
+                className="h-full rounded-full bg-white/90 transition-[width] duration-300"
+                style={{ width: `${Math.min(100, telemetry?.ramPercent ?? 0)}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* 4x2 Quick PC Tiles Grid — exact match to frame_001 */}
+        <div className="grid min-h-0 flex-1 grid-cols-2 gap-2 sm:grid-cols-4">
+          {quickTiles.map((tile) => {
+            const Icon = tile.icon;
+            return (
+              <button
+                key={tile.label}
+                type="button"
+                onClick={tile.onClick}
+                className="bento-card novva-press focus-ring flex flex-col items-center justify-center gap-2 rounded-2xl border border-hairline p-3 text-center hover:border-hairline-strong hover:bg-white/[0.04]"
+              >
+                <Icon className={cn('size-5', tile.color)} />
+                <span className="truncate text-[11px] font-semibold ink-1">{tile.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="grid h-full min-h-0 grid-cols-1 gap-2.5 overflow-y-auto sm:grid-cols-12 sm:overflow-hidden">
+    <div className="flex h-full min-h-0 flex-col gap-2">
+      <div className="flex shrink-0 items-center justify-between">
+        <span className="text-xs font-bold ink-2">Processos, Temporários e Mixer de Áudio</span>
+        <button
+          type="button"
+          onClick={() => setSysMode('overview')}
+          className="novva-press rounded-lg border border-hairline surface-inset px-2.5 py-1 text-[11px] font-semibold ink-2 hover-ink-1"
+        >
+          ← Voltar ao Meu PC
+        </button>
+      </div>
+    <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 overflow-y-auto sm:grid-cols-12 sm:overflow-hidden">
       {/* Left workbench: Live metrics + Processes + Temp cleanup Bento stack */}
       <div className="flex min-h-0 flex-col gap-2.5 sm:col-span-7">
+        {/* Reference-style "Verificar meu PC" Action Bar */}
+        <button
+          type="button"
+          onClick={() => void startPcScan()}
+          className={cn(
+            'bento-card novva-press focus-ring flex shrink-0 items-center justify-between gap-3 rounded-2xl border px-3.5 py-2.5 text-left hover:border-hairline-strong',
+            accent.border,
+            accent.bgSoft
+          )}
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-xl', accent.bgSolid)}>
+              <ScanSearch className="size-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs font-bold ink-1">Verificar meu PC</div>
+              <div className="truncate text-[10px] ink-3">
+                Checa memória, processos pesados, GPU e arquivos temporários
+              </div>
+            </div>
+          </div>
+          <span className={cn('shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-bold', accent.bgSolid)}>
+            Analisar
+          </span>
+        </button>
         {/* Live Metrics + Sparklines Bento Card */}
         <section
           aria-label="Métricas em tempo real"
@@ -488,6 +933,7 @@ export function SystemView({
         accent={accent}
         onConfirm={() => void handleConfirmDeepOptimize()}
       />
+    </div>
     </div>
   );
 }

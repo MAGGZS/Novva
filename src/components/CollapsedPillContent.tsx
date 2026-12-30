@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { memo, useEffect, useRef, type ReactNode } from 'react';
 import { Reorder } from 'motion/react';
 import {
   CheckSquare,
@@ -124,6 +124,7 @@ interface CollapsedPillContentProps {
   cliStatus?: CliRunStatus | null;
   upcomingMeeting?: CalendarEventItem | null;
   listening?: boolean;
+  liveTranscript?: string;
   micLevel?: number;
   preview?: boolean;
   onExpand?: () => void;
@@ -134,9 +135,10 @@ interface CollapsedPillContentProps {
   onMediaAction?: (action: 'playpause' | 'next' | 'prev') => void;
   onReorderWidgets?: (next: PillWidgetId[]) => void;
   onRemoveWidget?: (id: PillWidgetId) => void;
+  onMeasuredWidth?: (width: number) => void;
 }
 
-export function CollapsedPillContent({
+export const CollapsedPillContent = memo(function CollapsedPillContent({
   bar,
   accent,
   mascot,
@@ -156,6 +158,7 @@ export function CollapsedPillContent({
   cliStatus = null,
   upcomingMeeting = null,
   listening = false,
+  liveTranscript = '',
   micLevel = 0,
   preview = false,
   onExpand,
@@ -166,13 +169,83 @@ export function CollapsedPillContent({
   onMediaAction,
   onReorderWidgets,
   onRemoveWidget,
+  onMeasuredWidth,
 }: CollapsedPillContentProps) {
+  const measureRef = useRef<HTMLDivElement | null>(null);
+  const lastReportedRef = useRef<number>(0);
+
   const widgets = bar.pillWidgets && bar.pillWidgets.length > 0 ? bar.pillWidgets : [];
   const mediaStyle = bar.pillMediaStyle || 'compact';
   const dividerStyle = bar.pillDivider || 'dot';
   const customText = (bar.pillCustomText || '').trim();
   const effectiveHeight =
     bar.shape === 'capsule' ? Math.max(30, bar.collapsedHeight - 5) : bar.collapsedHeight;
+  const horizontalPad = bar.shape === 'capsule' ? 28 : 24;
+
+  // Measure real intrinsic width via ResizeObserver so pillAutoWidth fits components pixel-accurately
+  useEffect(() => {
+    if (!onMeasuredWidth || preview || listening) return;
+    const el = measureRef.current;
+    if (!el) return;
+
+    const report = () => {
+      const contentW = Math.ceil(el.scrollWidth);
+      const total = contentW + horizontalPad + 4;
+      if (Math.abs(total - lastReportedRef.current) >= 2) {
+        lastReportedRef.current = total;
+        onMeasuredWidth(total);
+      }
+    };
+
+    report();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(report) : null;
+    ro?.observe(el);
+    return () => ro?.disconnect();
+  });
+
+  // Reference Video 2 live voice strip when listening on the collapsed notch
+  if (listening && !preview) {
+    return (
+      <div
+        style={{ height: effectiveHeight }}
+        className="flex items-center justify-between gap-2.5 whitespace-nowrap px-3"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <NovvaMascot
+            mood="listening"
+            config={mascot}
+            size={Math.max(19, Math.min(26, effectiveHeight - 12))}
+          />
+          <span className="size-2 shrink-0 animate-pulse rounded-full bg-rose-500" />
+          <span className="min-w-0 flex-1 truncate text-xs font-medium ink-1">
+            {liveTranscript.trim() || 'Fale...'}
+          </span>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <span aria-label="Captando áudio" className="inline-flex h-4 items-end gap-0.5">
+            {[0.45, 0.85, 1, 0.7, 0.5].map((mult, idx) => (
+              <span
+                key={idx}
+                className="h-4 w-0.5 origin-bottom rounded-full bg-rose-400 transition-transform duration-75"
+                style={{
+                  transform: `scaleY(${Math.max(0.2, Math.min(1, 0.22 + micLevel * 0.78 * mult))})`,
+                }}
+              />
+            ))}
+          </span>
+          <button
+            type="button"
+            onClick={() => onToggleVoice?.()}
+            aria-label="Cancelar voz"
+            className="novva-press flex size-5 items-center justify-center rounded-full border border-hairline surface-inset ink-3 hover:border-rose-400/50 hover:text-rose-300"
+          >
+            <X className="size-3" />
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   // Sample fallback data strictly for the live customizer preview
   const effectiveMedia: NowPlayingSnapshot | null =
@@ -360,7 +433,8 @@ export function CollapsedPillContent({
             type="button"
             onClick={() => (onOpenSection ? onOpenSection('system') : onExpand?.())}
             title="Uso de CPU"
-            className="focus-ring inline-flex shrink-0 items-center gap-1 rounded font-mono text-[11px] ink-3 hover-ink-1 tabular-nums"
+            aria-label={`CPU ${effectiveCpu}%`}
+            className="focus-ring inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded font-mono text-[11px] ink-3 hover-ink-1 tabular-nums"
           >
             <Cpu className="size-3 opacity-60" />
             {effectiveCpu}%
@@ -380,7 +454,8 @@ export function CollapsedPillContent({
             type="button"
             onClick={() => (onOpenSection ? onOpenSection('system') : onExpand?.())}
             title="Memória RAM em uso"
-            className="focus-ring shrink-0 rounded font-mono text-[11px] ink-3 hover-ink-1 tabular-nums"
+            aria-label={`Memória RAM ${effectiveRam} gigabytes`}
+            className="focus-ring shrink-0 whitespace-nowrap rounded font-mono text-[11px] ink-3 hover-ink-1 tabular-nums"
           >
             {effectiveRam}G
           </button>
@@ -399,7 +474,8 @@ export function CollapsedPillContent({
             type="button"
             onClick={() => (onOpenSection ? onOpenSection('system') : onExpand?.())}
             title="Temperatura da GPU"
-            className="focus-ring inline-flex shrink-0 items-center gap-0.5 rounded font-mono text-[11px] ink-3 hover-ink-1 tabular-nums"
+            aria-label={`GPU ${effectiveGpuTemp} graus`}
+            className="focus-ring inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded font-mono text-[11px] ink-3 hover-ink-1 tabular-nums"
           >
             <Flame className="size-3 text-amber-400/80" />
             {effectiveGpuTemp}°
@@ -416,9 +492,10 @@ export function CollapsedPillContent({
         node: (
           <button
             type="button"
-            onClick={() => (onOpenSection ? onOpenSection('workspace') : onExpand?.())}
+            onClick={() => (onOpenSection ? onOpenSection('tasks') : onExpand?.())}
             title="Tarefas pendentes"
-            className="novva-press focus-ring inline-flex shrink-0 items-center gap-1 rounded-full border border-hairline surface-inset px-2 py-0.5 font-mono text-[10px] font-semibold ink-2 hover:border-hairline-strong hover-ink-1 tabular-nums"
+            aria-label={`${openTasksCount} tarefas pendentes`}
+            className="novva-press focus-ring inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-hairline surface-inset px-2 py-0.5 font-mono text-[11px] font-semibold ink-2 hover:border-hairline-strong hover-ink-1 tabular-nums"
           >
             <CheckSquare className={cn('size-3', accent.text)} />
             {openTasksCount}
@@ -438,7 +515,8 @@ export function CollapsedPillContent({
             type="button"
             onClick={() => (onOpenSection ? onOpenSection('now') : onExpand?.())}
             title={weather ? `${weather.city}: ${weather.condition}` : 'Clima'}
-            className="focus-ring inline-flex shrink-0 items-center gap-1 rounded font-mono text-[11px] ink-2 hover-ink-1 tabular-nums"
+            aria-label={`Clima ${effectiveTempC} graus`}
+            className="focus-ring inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded font-mono text-[11px] ink-2 hover-ink-1 tabular-nums"
           >
             <CloudSun className={cn('size-3', accent.text)} />
             {effectiveTempC}°
@@ -458,7 +536,8 @@ export function CollapsedPillContent({
             type="button"
             onClick={() => (onOpenSection ? onOpenSection('now') : onExpand?.())}
             title="Cotação do Dólar"
-            className="focus-ring inline-flex shrink-0 items-center gap-0.5 rounded font-mono text-[11px] ink-3 hover-ink-1 tabular-nums"
+            aria-label={`Dólar ${effectiveUsd.toFixed(2)} reais`}
+            className="focus-ring inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded font-mono text-[11px] ink-3 hover-ink-1 tabular-nums"
           >
             <DollarSign className="size-3 opacity-65" />
             {effectiveUsd.toFixed(2)}
@@ -476,7 +555,8 @@ export function CollapsedPillContent({
           <button
             type="button"
             onClick={() => (onOpenSection ? onOpenSection('now') : onExpand?.())}
-            className="focus-ring shrink-0 rounded text-[11px] capitalize ink-3 hover-ink-1"
+            aria-label={`Data ${dateShortText}`}
+            className="focus-ring shrink-0 whitespace-nowrap rounded text-[11px] capitalize ink-3 hover-ink-1"
           >
             {dateShortText}
           </button>
@@ -493,7 +573,8 @@ export function CollapsedPillContent({
           <button
             type="button"
             onClick={() => onExpand?.()}
-            className="focus-ring shrink-0 rounded font-mono text-xs font-semibold ink-1 tabular-nums"
+            aria-label={`Hora atual ${clockText}`}
+            className="focus-ring shrink-0 whitespace-nowrap rounded font-mono text-xs font-semibold ink-1 tabular-nums"
           >
             {bar.pillClockSeconds ? clockWithSecondsText : clockText}
           </button>
@@ -525,15 +606,24 @@ export function CollapsedPillContent({
     }
   }
 
+  const isAutoFit = bar.pillAutoWidth !== false;
+
   return (
     <div
       style={{ height: effectiveHeight }}
       className={cn(
-        'flex items-center justify-between gap-2',
+        'flex flex-nowrap items-center whitespace-nowrap',
+        isAutoFit ? 'justify-center' : 'justify-between',
         bar.shape === 'capsule' ? 'px-3.5' : 'px-3'
       )}
     >
-      <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+      <div
+        ref={measureRef}
+        className={cn(
+          'flex flex-nowrap items-center gap-2 whitespace-nowrap',
+          isAutoFit ? 'w-max' : 'w-full justify-between'
+        )}
+      >
         {renderedEntries.length === 0 && !customText && !recording && !activeTimer && !listening ? (
           <button
             type="button"
@@ -544,15 +634,20 @@ export function CollapsedPillContent({
             <span className={cn('size-2 rounded-full', accent.dot)} />
           </button>
         ) : (
-          <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+          <div
+            className={cn(
+              'flex flex-nowrap items-center gap-2 whitespace-nowrap',
+              isAutoFit ? 'w-max' : 'min-w-0 flex-1 justify-between'
+            )}
+          >
             {onReorderWidgets ? (
-              <div className="flex min-w-0 flex-1 items-center gap-2">
+              <div className="flex flex-nowrap items-center gap-2 whitespace-nowrap">
                 <Reorder.Group
                   axis="x"
                   values={renderedEntries.map((e) => e.id as PillWidgetId)}
                   onReorder={onReorderWidgets}
                   as="div"
-                  className="flex items-center gap-1.5"
+                  className="flex flex-nowrap items-center gap-1.5"
                 >
                   {renderedEntries.map((entry, idx) => {
                     const prev = idx > 0 ? renderedEntries[idx - 1] : null;
@@ -576,7 +671,7 @@ export function CollapsedPillContent({
                         <div className="pointer-events-none flex items-center gap-1.5">
                           {showSep &&
                             (dividerStyle === 'dot' ? (
-                              <span aria-hidden="true" className="select-none text-[10px] ink-4">
+                              <span aria-hidden="true" className="select-none text-[11px] ink-4">
                                 ·
                               </span>
                             ) : (
@@ -593,7 +688,7 @@ export function CollapsedPillContent({
                               onRemoveWidget(entry.id as PillWidgetId);
                             }}
                             aria-label={`Remover ${entry.id}`}
-                            className="absolute -right-1.5 -top-1.5 z-20 flex size-4 items-center justify-center rounded-full border border-white/20 bg-[#14141c] text-white/75 opacity-0 shadow-sm transition-opacity hover:border-rose-400/60 hover:bg-rose-500 hover:text-white group-hover/pill-item:opacity-100"
+                            className="absolute -right-1.5 -top-1.5 z-20 flex size-4 items-center justify-center rounded-full border border-hairline-strong surface-raised ink-2 opacity-0 shadow-sm transition-opacity hover:border-rose-400/60 hover:bg-rose-500 hover:text-white group-hover/pill-item:opacity-100 group-focus-within/pill-item:opacity-100"
                           >
                             <X className="size-2.5" />
                           </button>
@@ -604,13 +699,18 @@ export function CollapsedPillContent({
                 </Reorder.Group>
 
                 {customText && (
-                  <span className="max-w-[120px] shrink-0 truncate rounded-full border border-hairline surface-inset px-2 py-0.5 text-[10px] font-medium ink-2">
+                  <span className="max-w-[120px] shrink-0 truncate rounded-full border border-hairline surface-inset px-2 py-0.5 text-[11px] font-medium ink-2">
                     {customText}
                   </span>
                 )}
               </div>
             ) : (
-              <div className="flex min-w-0 flex-1 items-center gap-2">
+              <div
+                className={cn(
+                  'flex flex-nowrap items-center gap-2 whitespace-nowrap',
+                  !isAutoFit && 'min-w-0 flex-1 justify-between'
+                )}
+              >
                 {renderedEntries.map((entry, idx) => {
                   const prev = idx > 0 ? renderedEntries[idx - 1] : null;
                   const showSep =
@@ -621,10 +721,10 @@ export function CollapsedPillContent({
                     METRIC_IDS.has(prev.id as PillWidgetId);
 
                   return (
-                    <div key={entry.id} className="flex min-w-0 items-center gap-2">
+                    <div key={entry.id} className="flex shrink-0 items-center gap-2">
                       {showSep &&
                         (dividerStyle === 'dot' ? (
-                          <span aria-hidden="true" className="select-none text-[10px] ink-4">
+                          <span aria-hidden="true" className="select-none text-[11px] ink-4">
                             ·
                           </span>
                         ) : (
@@ -636,7 +736,7 @@ export function CollapsedPillContent({
                 })}
 
                 {customText && (
-                  <span className="max-w-[120px] shrink-0 truncate rounded-full border border-hairline surface-inset px-2 py-0.5 text-[10px] font-medium ink-2">
+                  <span className="max-w-[120px] shrink-0 truncate rounded-full border border-hairline surface-inset px-2 py-0.5 text-[11px] font-medium ink-2">
                     {customText}
                   </span>
                 )}
@@ -652,7 +752,7 @@ export function CollapsedPillContent({
                     onClick={() => onOpenSection?.('studio')}
                     title={`${cliStatus.cli.toUpperCase()}: ${cliStatus.prompt}`}
                     className={cn(
-                      'novva-press inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold',
+                      'novva-press inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px] font-semibold',
                       accent.border,
                       accent.bgSoft,
                       accent.text
@@ -669,7 +769,7 @@ export function CollapsedPillContent({
                     onClick={() => onJoinMeeting?.(upcomingMeeting.meetingUrl!)}
                     title={`Entrar em: ${upcomingMeeting.title}`}
                     className={cn(
-                      'novva-press inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold',
+                      'novva-press inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold',
                       accent.bgSolid
                     )}
                   >
@@ -710,8 +810,10 @@ export function CollapsedPillContent({
                     {[0.55, 1, 0.7].map((mult, idx) => (
                       <span
                         key={idx}
-                        className={cn('w-0.5 rounded-full transition-[height] duration-75', accent.dot)}
-                        style={{ height: `${Math.max(3, Math.round(3 + micLevel * 12 * mult))}px` }}
+                        className={cn('h-4 w-0.5 origin-bottom rounded-full transition-transform duration-75', accent.dot)}
+                        style={{
+                          transform: `scaleY(${Math.max(0.2, Math.min(1, 0.2 + micLevel * 0.8 * mult))})`,
+                        }}
                       />
                     ))}
                   </span>
@@ -723,4 +825,4 @@ export function CollapsedPillContent({
       </div>
     </div>
   );
-}
+});

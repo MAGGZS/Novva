@@ -1,4 +1,9 @@
-import type { BarCustomization, NovvaPersistedState, PillWidgetId } from '@/types/novva';
+import type {
+  BarCustomization,
+  HoverWidgetConfig,
+  NovvaPersistedState,
+  PillWidgetId,
+} from '@/types/novva';
 
 export const DEFAULT_PILL_WIDGETS: PillWidgetId[] = [
   'mascot',
@@ -8,6 +13,16 @@ export const DEFAULT_PILL_WIDGETS: PillWidgetId[] = [
   'ram',
   'clock',
   'mic',
+];
+
+export const DEFAULT_HOVER_WIDGETS: HoverWidgetConfig[] = [
+  { id: 'spotify', enabled: true, size: 'wide' },
+  { id: 'weather', enabled: true, size: 'compact' },
+  { id: 'memory', enabled: true, size: 'compact' },
+  { id: 'tasks', enabled: true, size: 'compact' },
+  { id: 'clock', enabled: true, size: 'compact' },
+  { id: 'quickActions', enabled: false, size: 'wide' },
+  { id: 'quotes', enabled: false, size: 'compact' },
 ];
 
 export const DEFAULT_BAR_CONFIG: BarCustomization = {
@@ -32,21 +47,28 @@ export const DEFAULT_BAR_CONFIG: BarCustomization = {
   pillWidgets: [...DEFAULT_PILL_WIDGETS],
   pillMediaStyle: 'compact',
   pillClockSeconds: false,
-  pillGlowIntensity: 18,
+  pillGlowIntensity: 0,
   pillCustomText: '',
   pillDivider: 'dot',
   pillAutoWidth: true,
+  hoverPreviewEnabled: true,
+  hoverPreviewLayout: 'row',
+  hoverPreviewColumns: 3,
+  hoverPreviewWidth: 740,
+  hoverWidgets: DEFAULT_HOVER_WIDGETS.map((w) => ({ ...w })),
 };
 
 export const DEFAULT_MASCOT_CONFIG = {
   bodyColor: '#f4f4f6',
   eyeColor: '#09090b',
+  visorColor: '#111219',
   eyeStyle: 'pill' as const,
   accessory: 'none' as const,
   blinkEnabled: true,
   eyeTracking: true,
   blushEnabled: true,
   scale: 1,
+  notchSize: 'md' as const,
 };
 
 export const DEFAULT_STATE: NovvaPersistedState = {
@@ -63,14 +85,17 @@ export const DEFAULT_STATE: NovvaPersistedState = {
     voiceReply: false,
     voiceRate: 1.05,
     voiceName: '',
+    ttsEngine: 'edge',
+    edgeVoice: 'pt-BR-FranciscaNeural',
     piperEnabled: false,
     piperModelPath: '',
     audioDucking: true,
+    focusMuteNotifications: true,
     micDeviceId: '',
     callSound: 'crystal',
     clipboardMediaWatch: true,
     wakeWordEnabled: false,
-    hoverToOpen: false,
+    hoverToOpen: true,
     autoHideFullscreen: true,
     autoHideBrowser: true,
     desktopWidgetsEnabled: false,
@@ -86,7 +111,7 @@ export const DEFAULT_STATE: NovvaPersistedState = {
       password: '',
     },
     ai: {
-      provider: 'local-rules',
+      provider: 'auto-free',
       ollamaUrl: 'http://localhost:11434',
       ollamaModel: 'llama3.2',
       nvidiaBaseUrl: 'https://integrate.api.nvidia.com/v1',
@@ -95,8 +120,13 @@ export const DEFAULT_STATE: NovvaPersistedState = {
       openaiBaseUrl: 'https://api.openai.com/v1',
       openaiModel: 'gpt-4o-mini',
       openaiApiKey: '',
+      groqApiKey: '',
+      groqModel: 'llama-3.3-70b-versatile',
       geminiModel: 'gemini-2.5-flash',
       geminiApiKey: '',
+      claudeApiKey: '',
+      claudeModel: 'claude-3-5-sonnet-latest',
+      sttMode: 'best',
     },
   },
   xp: 0,
@@ -113,6 +143,7 @@ export const DEFAULT_STATE: NovvaPersistedState = {
   phrases: [],
   reminders: [],
   routines: [],
+  customShortcuts: [],
   webhooks: [],
   whatsappPins: [],
   clipboardHistory: [],

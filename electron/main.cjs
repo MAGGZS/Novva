@@ -16,6 +16,7 @@ const bridge = require('./systemBridge.cjs');
 const voiceBridge = require('./voiceBridge.cjs');
 const mailBridge = require('./mailBridge.cjs');
 const ttsBridge = require('./ttsBridge.cjs');
+const whatsappBridge = require('./whatsappBridge.cjs');
 const { createUpdater } = require('./updater.cjs');
 
 let mainWindow = null; // Top Dynamic Island overlay
@@ -27,6 +28,8 @@ let updater = null;
 
 let currentMode = 'bar'; // 'bar' | 'fullscreen'
 let currentBarPosition = 'top-center'; // 'top-center' | 'top-left' | 'top-right'
+let lastInteractiveState = null;
+let lastBarBoundsKey = '';
 let autoHideFullscreen = true;
 let autoHideBrowser = true;
 let hiddenByAutoHide = false;
@@ -79,16 +82,21 @@ function positionBarWindow(mode = 'bar') {
   const { x: dx, y: dy, width: dw, height: dh } = display.bounds;
 
   currentMode = mode;
+  let nextBounds;
   if (mode === 'fullscreen') {
-    mainWindow.setBounds({ x: dx, y: dy, width: dw, height: dh }, false);
+    nextBounds = { x: dx, y: dy, width: dw, height: dh };
   } else {
     const w = Math.min(BAR_WIDTH, dw);
     const h = Math.min(BAR_HEIGHT, dh);
     let x = Math.round(dx + (dw - w) / 2);
     if (currentBarPosition === 'top-left') x = dx + 8;
     else if (currentBarPosition === 'top-right') x = Math.max(dx, dx + dw - w - 8);
-    mainWindow.setBounds({ x, y: dy, width: w, height: h }, false);
+    nextBounds = { x, y: dy, width: w, height: h };
   }
+  const key = `${nextBounds.x},${nextBounds.y},${nextBounds.width},${nextBounds.height}`;
+  if (key === lastBarBoundsKey) return;
+  lastBarBoundsKey = key;
+  mainWindow.setBounds(nextBounds, false);
 }
 
 function createBarWindow() {
@@ -327,7 +335,8 @@ function createTray() {
 
   const menu = Menu.buildFromTemplate([
     { label: 'Abrir Ilha Dinâmica (Alt+Space)', click: () => sendShortcut('toggle-bar') },
-    { label: 'Abrir em Janela Completa', click: () => createAppWindow() },
+    { label: 'Configurações e Central Completa', click: () => createAppWindow('home') },
+    { label: 'Personalizar Widgets do Hover', click: () => createAppWindow('notch') },
     { label: 'Permissões e Boas-vindas', click: () => createOnboardingWindow() },
     { type: 'separator' },
     { label: 'Menu radial (Alt+Q)', click: () => sendShortcut('toggle-radial') },
@@ -390,7 +399,10 @@ function broadcastEvent(channel, payload, excludeWebContentsId) {
 function registerIpc() {
   ipcMain.on('novva:set-interactive', (_event, interactive) => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
-    if (interactive) {
+    const next = Boolean(interactive);
+    if (next === lastInteractiveState) return;
+    lastInteractiveState = next;
+    if (next) {
       mainWindow.setIgnoreMouseEvents(false);
     } else {
       mainWindow.setIgnoreMouseEvents(true, { forward: true });
@@ -485,6 +497,20 @@ function registerIpc() {
   ipcMain.handle('novva:piper-speak', (_e, { text, modelPath }) =>
     ttsBridge.synthesizePiperWav(text, modelPath)
   );
+  ipcMain.handle('novva:tts-edge', (_e, { text, voice, rate }) =>
+    ttsBridge.synthesizeEdgeNeural(text, { voice, rate })
+  );
+  ipcMain.handle('novva:wa-status', () => whatsappBridge.getStatus());
+  ipcMain.handle('novva:wa-connect', () => whatsappBridge.connect());
+  ipcMain.handle('novva:wa-disconnect', (_e, clearAuth) =>
+    whatsappBridge.disconnect(Boolean(clearAuth))
+  );
+  ipcMain.handle('novva:wa-contacts', () => whatsappBridge.getContacts());
+  ipcMain.handle('novva:wa-send', (_e, { phoneOrName, message }) =>
+    whatsappBridge.sendMessage(phoneOrName, message)
+  );
+  ipcMain.handle('novva:lock-screen', () => bridge.lockWorkstation());
+  ipcMain.handle('novva:set-dnd', (_e, enabled) => bridge.setWindowsDnd(Boolean(enabled)));
   ipcMain.handle('novva:toggle-widget', (_e, show) => toggleWidgetWindow(show));
   ipcMain.handle('novva:widget-status', () => Boolean(widgetWindow && !widgetWindow.isDestroyed()));
   ipcMain.handle('novva:file-open-path', (_e, filePath) => bridge.openFilePath(filePath));
@@ -528,6 +554,19 @@ function registerIpc() {
     if (res.canceled || !res.filePaths?.[0]) return null;
     return res.filePaths[0];
   });
+  ipcMain.handle('novva:pick-file', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender) || appWindow || mainWindow;
+    const res = await dialog.showOpenDialog(win || undefined, {
+      title: 'Escolher programa ou arquivo',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Programas e atalhos', extensions: ['exe', 'lnk', 'bat', 'cmd', 'msi'] },
+        { name: 'Todos os arquivos', extensions: ['*'] },
+      ],
+    });
+    if (res.canceled || !res.filePaths?.[0]) return null;
+    return res.filePaths[0];
+  });
   ipcMain.handle('novva:stt-status', () => voiceBridge.getSttStatus());
   ipcMain.handle('novva:transcribe-audio', (_e, { buffer, opts }) =>
     voiceBridge.transcribeWavBuffer(buffer, opts || {})
@@ -541,6 +580,7 @@ function registerIpc() {
         parsed.hostname === 'integrate.api.nvidia.com' ||
         parsed.hostname === 'api.openai.com' ||
         parsed.hostname === 'api.groq.com' ||
+        parsed.hostname === 'api.anthropic.com' ||
         parsed.hostname === 'openrouter.ai' ||
         parsed.hostname === 'generativelanguage.googleapis.com' ||
         parsed.hostname === 'localhost' ||
@@ -579,10 +619,16 @@ function registerIpc() {
 
   ipcMain.handle('novva:store-read', () => readStoredState());
 
+  let pendingWrite = null;
   ipcMain.handle('novva:store-write', (event, payload) => {
     try {
-      fs.writeFileSync(getStorePath(), JSON.stringify(payload, null, 2), 'utf-8');
       broadcastEvent('novva:state-synced', payload, event.sender.id);
+      const serialized = JSON.stringify(payload, null, 2);
+      if (pendingWrite) clearTimeout(pendingWrite);
+      pendingWrite = setTimeout(() => {
+        pendingWrite = null;
+        void fs.promises.writeFile(getStorePath(), serialized, 'utf-8').catch(() => {});
+      }, 120);
       return true;
     } catch {
       return false;
@@ -612,6 +658,11 @@ app.whenReady().then(() => {
     broadcastEvent('novva:update-status', status);
   });
 
+  whatsappBridge.setStatusListener((status) => {
+    broadcastEvent('novva:wa-status', status);
+  });
+  whatsappBridge.autoReconnectIfSaved();
+
   registerIpc();
   createTray();
   registerShortcuts();
@@ -637,6 +688,7 @@ app.whenReady().then(() => {
 app.on('will-quit', () => {
   if (autoHidePollTimer) clearInterval(autoHidePollTimer);
   voiceBridge.dispose();
+  whatsappBridge.dispose();
   bridge.dispose();
   updater?.dispose?.();
   globalShortcut.unregisterAll();
