@@ -25,6 +25,7 @@ import type {
   AiProviderType,
   CodingCliStatus,
   NovvaSettings,
+  PiperStatus,
   UpdateState,
   WebhookIntegration,
 } from '@/types/novva';
@@ -85,6 +86,11 @@ export function SettingsView({
     error: null,
   });
   const [detectedClis, setDetectedClis] = useState<CodingCliStatus[]>([]);
+  const [piperStatus, setPiperStatus] = useState<PiperStatus>({
+    available: false,
+    binaryPath: null,
+    models: [],
+  });
 
   // New webhook form
   const [whName, setWhName] = useState('');
@@ -99,6 +105,7 @@ export function SettingsView({
     void listMicrophones().then(setMics);
     void desktopBridge.getSttStatus().then(setSttStatus);
     void desktopBridge.detectCodingClis().then(setDetectedClis);
+    void desktopBridge.getPiperStatus().then(setPiperStatus);
   }, []);
 
   const patch = (partial: Partial<NovvaSettings>) => onUpdate({ ...settings, ...partial });
@@ -144,8 +151,8 @@ export function SettingsView({
   };
 
   return (
-    <div className="flex h-full flex-col gap-3">
-      <div className="flex items-center justify-between gap-2">
+    <div className="flex h-full min-h-0 flex-col gap-2.5">
+      <div className="bento-card flex shrink-0 items-center justify-between gap-2 rounded-2xl border border-hairline px-3 py-2">
         <SegmentedControl<'general' | 'ai' | 'integrations'>
           layoutGroupId="settings-sections"
           size="xs"
@@ -157,37 +164,40 @@ export function SettingsView({
             { id: 'integrations', label: 'Integrações e Update' },
           ]}
         />
-        <span className="font-mono text-[11px] ink-4 tabular-nums">
+        <span className="rounded-full border border-hairline surface-inset px-2 py-0.5 font-mono text-[10px] font-semibold ink-3 tabular-nums">
           v{updateState.currentVersion}
         </span>
       </div>
 
       {/* 1. GENERAL & VOICE */}
       {tab === 'general' && (
-        <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-hairline overflow-y-auto sm:grid-cols-12 sm:divide-x sm:divide-y-0 sm:overflow-hidden">
-          <div className="space-y-2.5 overflow-y-auto pb-3 pr-1 sm:col-span-6 sm:pb-0 sm:pr-4">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 overflow-y-auto sm:grid-cols-12 sm:overflow-hidden">
+          <section
+            aria-label="Perfil e comportamento"
+            className="bento-card min-h-0 space-y-2.5 overflow-y-auto rounded-2xl border border-hairline p-3 sm:col-span-6"
+          >
             <div className="grid grid-cols-2 gap-2">
               <label className="block">
-                <span className="text-[11px] ink-3">Seu nome</span>
+                <span className="text-[11px] font-medium ink-3">Seu nome</span>
                 <input
                   type="text"
                   value={settings.userName}
                   onChange={(e) => patch({ userName: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-hairline surface-inset px-2.5 py-1.5 text-xs ink-1 focus:border-hairline-strong focus:outline-none"
+                  className="mt-1 w-full rounded-xl border border-hairline surface-inset px-2.5 py-1.5 text-xs ink-1 focus:border-hairline-strong focus:outline-none"
                 />
               </label>
               <label className="block">
-                <span className="text-[11px] ink-3">Cidade (clima)</span>
+                <span className="text-[11px] font-medium ink-3">Cidade (clima)</span>
                 <input
                   type="text"
                   value={settings.city}
                   onChange={(e) => patch({ city: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-hairline surface-inset px-2.5 py-1.5 text-xs ink-1 focus:border-hairline-strong focus:outline-none"
+                  className="mt-1 w-full rounded-xl border border-hairline surface-inset px-2.5 py-1.5 text-xs ink-1 focus:border-hairline-strong focus:outline-none"
                 />
               </label>
             </div>
 
-            <div className="divide-y divide-hairline border-t border-hairline pt-1">
+            <div className="divide-y divide-hairline rounded-xl border border-hairline surface-inset px-2.5 py-0.5">
               <ToggleSwitch
                 label="Abrir ao passar o mouse"
                 checked={settings.hoverToOpen}
@@ -218,20 +228,39 @@ export function SettingsView({
                 accent={accent}
                 onCheckedChange={(v) => patch({ clipboardMediaWatch: v })}
               />
+              <ToggleSwitch
+                label="Audio Ducking (abaixar música ao falar/ouvir)"
+                checked={settings.audioDucking ?? true}
+                accent={accent}
+                onCheckedChange={(v) => patch({ audioDucking: v })}
+              />
+              <ToggleSwitch
+                label="Widgets flutuantes na Área de Trabalho"
+                detail="Relógio, Spotify, água e próxima tarefa soltos no desktop"
+                checked={Boolean(settings.desktopWidgetsEnabled)}
+                accent={accent}
+                onCheckedChange={(v) => {
+                  patch({ desktopWidgetsEnabled: v });
+                  void desktopBridge.toggleWidgetWindow(v);
+                }}
+              />
             </div>
 
-            <div className="pt-1">
+            <div>
               <button
                 type="button"
                 onClick={() => desktopBridge.openOnboarding()}
-                className="novva-press rounded-lg border border-hairline surface-panel px-2.5 py-1.5 text-[11px] font-medium ink-2 hover:border-hairline-strong hover-ink-1"
+                className="novva-press focus-ring w-full rounded-xl border border-hairline surface-inset px-3 py-2 text-[11px] font-medium ink-2 hover:border-hairline-strong hover-ink-1"
               >
                 Abrir janela de permissões (Mic / Câmera)
               </button>
             </div>
-          </div>
+          </section>
 
-          <div className="space-y-2.5 overflow-y-auto pt-3 pr-1 sm:col-span-6 sm:pl-4 sm:pt-0">
+          <section
+            aria-label="Voz e microfone"
+            className="bento-card min-h-0 space-y-2.5 overflow-y-auto rounded-2xl border border-hairline p-3 sm:col-span-6"
+          >
             <div className="flex items-center justify-between">
               <SectionLabel>Voz (TTS)</SectionLabel>
               <button
@@ -255,6 +284,62 @@ export function SettingsView({
               accent={accent}
               onCheckedChange={(v) => patch({ voiceReply: v })}
             />
+
+            <div className="rounded-xl border border-hairline surface-inset p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-medium ink-1">Voz neural offline (Piper TTS)</div>
+                  <div className="text-[10px] ink-3">
+                    {piperStatus.available
+                      ? `${piperStatus.models.length} voz(es) .onnx detectada(s)`
+                      : 'Instale piper.exe + modelo PT-BR (.onnx) em ~/piper'}
+                  </div>
+                </div>
+                {piperStatus.available ? (
+                  <button
+                    type="button"
+                    onClick={() => patch({ piperEnabled: !settings.piperEnabled })}
+                    className={cn(
+                      'novva-press rounded-lg border px-2 py-1 text-[10px] font-semibold',
+                      settings.piperEnabled
+                        ? cn(accent.border, accent.bgSoft, accent.text)
+                        : 'border-hairline surface-panel ink-3 hover-ink-1'
+                    )}
+                  >
+                    {settings.piperEnabled ? 'Ativo' : 'Usar Piper'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void desktopBridge.openTarget('https://github.com/rhasspy/piper/releases')
+                    }
+                    className="novva-press rounded-lg border border-hairline surface-panel px-2 py-1 text-[10px] font-medium ink-2 hover-ink-1"
+                  >
+                    Baixar Piper
+                  </button>
+                )}
+              </div>
+              {piperStatus.models.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {piperStatus.models.map((m) => (
+                    <button
+                      key={m.path}
+                      type="button"
+                      onClick={() => patch({ piperModelPath: m.path, piperEnabled: true })}
+                      className={cn(
+                        'novva-press rounded-md border px-2 py-0.5 font-mono text-[10px]',
+                        settings.piperModelPath === m.path
+                          ? cn(accent.border, accent.bgSoft, accent.text)
+                          : 'border-hairline surface-panel ink-3 hover-ink-1'
+                      )}
+                    >
+                      {m.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <div className="flex items-center gap-3">
               <span className="text-[11px] ink-3">Velocidade</span>
@@ -351,13 +436,16 @@ export function SettingsView({
                 </div>
               </div>
             )}
-          </div>
+          </section>
         </div>
       )}
 
       {/* 2. AI ENGINE */}
       {tab === 'ai' && (
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
+        <section
+          aria-label="Configuração do motor de IA"
+          className="bento-card flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto rounded-2xl border border-hairline p-3.5"
+        >
           <div className="flex items-center justify-between gap-2">
             <SegmentedControl<AiProviderType>
               layoutGroupId="settings-ai-provider"
@@ -397,9 +485,9 @@ export function SettingsView({
           )}
 
           {settings.ai.provider === 'local-rules' && (
-            <p className="text-xs leading-relaxed ink-3 text-pretty">
+            <div className="rounded-xl border border-dashed border-hairline bg-white/[0.015] p-3.5 text-xs leading-relaxed ink-3 text-pretty">
               Comandos de PC, volume por app, modo game, clima, cotações, agenda, rotinas, webhooks, WhatsApp, tradutor e macros funcionam offline. Escolha Ollama, NVIDIA, OpenAI/Groq ou Gemini para conversa aberta com execução automática de ferramentas.
-            </p>
+            </div>
           )}
 
           {settings.ai.provider === 'ollama' && (
@@ -583,36 +671,44 @@ export function SettingsView({
               </label>
             </div>
           )}
-        </div>
+        </section>
       )}
 
       {/* 3. INTEGRATIONS (WEBHOOKS + TODOIST) & UPDATER */}
       {tab === 'integrations' && (
-        <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-hairline overflow-y-auto sm:grid-cols-12 sm:divide-x sm:divide-y-0 sm:overflow-hidden">
-          {/* Webhooks / Home Assistant / n8n / Make / Zapier */}
-          <div className="flex min-h-0 flex-col gap-2 pb-3 sm:col-span-6 sm:pb-0 sm:pr-4">
-            <SectionLabel meta={webhooks.length}>Webhooks / Casa Inteligente</SectionLabel>
-            <form onSubmit={handleAddWebhook} className="space-y-1.5">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 overflow-y-auto sm:grid-cols-12 sm:overflow-hidden">
+          {/* Webhooks Bento Card */}
+          <section
+            aria-label="Webhooks e casa inteligente"
+            className="bento-card flex min-h-0 flex-col gap-2.5 rounded-2xl border border-hairline p-3 sm:col-span-6"
+          >
+            <div className="flex shrink-0 items-center justify-between gap-2">
+              <SectionLabel>Webhooks / Casa Inteligente</SectionLabel>
+              <span className="rounded-full border border-hairline surface-inset px-1.5 py-0.5 font-mono text-[10px] font-semibold ink-2 tabular-nums">
+                {webhooks.length}
+              </span>
+            </div>
+            <form onSubmit={handleAddWebhook} className="shrink-0 space-y-1.5">
               <div className="flex gap-1.5">
                 <input
                   type="text"
                   value={whName}
                   onChange={(e) => setWhName(e.target.value)}
                   placeholder="Frase (ex: acender luz)"
-                  className="w-36 rounded-lg border border-hairline surface-inset px-2 py-1 text-xs ink-1 placeholder:opacity-50 focus:outline-none"
+                  className="w-36 rounded-xl border border-hairline surface-inset px-2.5 py-1.5 text-xs ink-1 placeholder:opacity-50 focus:border-hairline-strong focus:outline-none"
                 />
                 <input
                   type="url"
                   value={whUrl}
                   onChange={(e) => setWhUrl(e.target.value)}
                   placeholder="https://n8n... ou Home Assistant"
-                  className="min-w-0 flex-1 rounded-lg border border-hairline surface-inset px-2 py-1 font-mono text-[11px] ink-1 placeholder:opacity-50 focus:outline-none"
+                  className="min-w-0 flex-1 rounded-xl border border-hairline surface-inset px-2.5 py-1.5 font-mono text-[11px] ink-1 placeholder:opacity-50 focus:border-hairline-strong focus:outline-none"
                 />
                 <button
                   type="submit"
                   aria-label="Adicionar webhook"
                   className={cn(
-                    'novva-press flex size-7 shrink-0 items-center justify-center rounded-lg',
+                    'novva-press flex size-8 shrink-0 items-center justify-center rounded-xl',
                     accent.bgSolid
                   )}
                 >
@@ -621,14 +717,20 @@ export function SettingsView({
               </div>
             </form>
 
-            <div className="flex-1 divide-y divide-hairline overflow-y-auto pr-0.5">
+            <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
               {webhooks.length === 0 ? (
-                <p className="py-4 text-xs ink-3 text-pretty">
-                  Conecte n8n, Make, Zapier, IFTTT ou Home Assistant para disparar por voz.
-                </p>
+                <div className="flex h-full min-h-[100px] flex-col items-center justify-center rounded-xl border border-dashed border-hairline bg-white/[0.015] px-4 py-4 text-center">
+                  <p className="text-xs font-medium ink-2">Nenhum webhook conectado</p>
+                  <p className="mt-0.5 text-[11px] ink-4 text-pretty">
+                    Conecte n8n, Make, Zapier, IFTTT ou Home Assistant para disparar por voz.
+                  </p>
+                </div>
               ) : (
                 webhooks.map((w) => (
-                  <div key={w.id} className="group flex items-center justify-between gap-2 py-1.5 text-xs">
+                  <div
+                    key={w.id}
+                    className="group flex items-center justify-between gap-2 rounded-xl border border-hairline surface-inset px-2.5 py-2 text-xs hover:border-hairline-strong"
+                  >
                     <div className="min-w-0">
                       <div className="truncate font-medium ink-1">{w.name}</div>
                       <div className="truncate font-mono text-[10px] ink-4">{w.url}</div>
@@ -641,7 +743,7 @@ export function SettingsView({
                           onStatusFeedback(res.message);
                         }}
                         aria-label={`Disparar ${w.name}`}
-                        className="novva-press flex size-6 items-center justify-center rounded border border-hairline surface-panel ink-2 hover-ink-1"
+                        className="novva-press flex size-6 items-center justify-center rounded-lg border border-hairline surface-panel ink-2 hover-ink-1"
                       >
                         <Play className="size-3" />
                       </button>
@@ -649,7 +751,7 @@ export function SettingsView({
                         type="button"
                         onClick={() => onDeleteWebhook(w.id)}
                         aria-label={`Remover ${w.name}`}
-                        className="flex size-6 items-center justify-center ink-4 hover:text-rose-400"
+                        className="flex size-6 items-center justify-center rounded-lg ink-4 hover:bg-rose-500/15 hover:text-rose-400"
                       >
                         <Trash2 className="size-3" />
                       </button>
@@ -658,22 +760,74 @@ export function SettingsView({
                 ))
               )}
             </div>
-          </div>
+          </section>
 
-          {/* Todoist + Local/Remote Auto-Updater */}
-          <div className="flex flex-col justify-between gap-3 pt-3 sm:col-span-6 sm:pl-4 sm:pt-0">
-            <label className="block">
-              <span className="text-[11px] uppercase ink-3">Token Todoist (opcional)</span>
-              <input
-                type="password"
-                value={settings.todoistToken}
-                onChange={(e) => patch({ todoistToken: e.target.value })}
-                placeholder="Sincroniza tarefas na aba Espaço"
-                className="mt-1 w-full rounded-lg border border-hairline surface-inset px-2.5 py-1.5 font-mono text-xs ink-1 placeholder:opacity-50 focus:border-hairline-strong focus:outline-none"
-              />
-            </label>
+          {/* Todoist + Calendar ICS + IMAP Email + Auto-Updater Bento Stack */}
+          <div className="flex min-h-0 flex-col gap-2.5 overflow-y-auto pr-0.5 sm:col-span-6">
+            <section
+              aria-label="Calendário e E-mail IMAP"
+              className="bento-card space-y-2 rounded-2xl border border-hairline p-3"
+            >
+              <label className="block">
+                <SectionLabel>Calendário de Reuniões (.ics)</SectionLabel>
+                <input
+                  type="url"
+                  value={settings.calendarIcsUrl || ''}
+                  onChange={(e) => patch({ calendarIcsUrl: e.target.value })}
+                  placeholder="URL secreta iCal do Google Calendar / Outlook (.ics)"
+                  className="mt-1.5 w-full rounded-xl border border-hairline surface-inset px-2.5 py-1.5 font-mono text-[11px] ink-1 placeholder:opacity-50 focus:border-hairline-strong focus:outline-none"
+                />
+              </label>
 
-            <div className="space-y-2 border-t border-hairline pt-2.5">
+              <div className="border-t border-hairline pt-2">
+                <SectionLabel className="mb-1.5">E-mail IMAP (Gmail / Outlook / iCloud)</SectionLabel>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    type="text"
+                    value={settings.imap?.host || 'imap.gmail.com'}
+                    onChange={(e) =>
+                      patch({ imap: { ...(settings.imap || { port: 993, user: '', password: '' }), host: e.target.value } })
+                    }
+                    placeholder="imap.gmail.com"
+                    className="rounded-xl border border-hairline surface-inset px-2 py-1 font-mono text-[11px] ink-1 placeholder:opacity-45 focus:outline-none"
+                  />
+                  <input
+                    type="email"
+                    value={settings.imap?.user || ''}
+                    onChange={(e) =>
+                      patch({ imap: { ...(settings.imap || { host: 'imap.gmail.com', port: 993, password: '' }), user: e.target.value } })
+                    }
+                    placeholder="seu@email.com"
+                    className="rounded-xl border border-hairline surface-inset px-2 py-1 text-[11px] ink-1 placeholder:opacity-45 focus:outline-none"
+                  />
+                  <input
+                    type="password"
+                    value={settings.imap?.password || ''}
+                    onChange={(e) =>
+                      patch({ imap: { ...(settings.imap || { host: 'imap.gmail.com', port: 993, user: '' }), password: e.target.value } })
+                    }
+                    placeholder="Senha de app (16 letras)"
+                    className="col-span-2 rounded-xl border border-hairline surface-inset px-2.5 py-1 font-mono text-[11px] ink-1 placeholder:opacity-45 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <label className="block border-t border-hairline pt-2">
+                <SectionLabel>Token Todoist (opcional)</SectionLabel>
+                <input
+                  type="password"
+                  value={settings.todoistToken}
+                  onChange={(e) => patch({ todoistToken: e.target.value })}
+                  placeholder="Sincroniza tarefas na aba Espaço"
+                  className="mt-1.5 w-full rounded-xl border border-hairline surface-inset px-2.5 py-1.5 font-mono text-xs ink-1 placeholder:opacity-50 focus:border-hairline-strong focus:outline-none"
+                />
+              </label>
+            </section>
+
+            <section
+              aria-label="Atualizações do Novva"
+              className="bento-card flex flex-col justify-between gap-2.5 rounded-2xl border border-hairline p-3"
+            >
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <SectionLabel meta={`v${updateState.currentVersion}`}>Atualizações</SectionLabel>
                 <div className="flex items-center gap-1.5">
@@ -753,9 +907,9 @@ export function SettingsView({
                 onChange={(e) => patch({ updateSource: e.target.value })}
                 placeholder="usuario/repo, URL ou pasta local"
                 aria-label="Origem das atualizações"
-                className="w-full rounded-lg border border-hairline surface-inset px-2.5 py-1 font-mono text-[11px] ink-2 placeholder:opacity-50 focus:border-hairline-strong focus:outline-none"
+                className="w-full rounded-xl border border-hairline surface-inset px-2.5 py-1.5 font-mono text-[11px] ink-2 placeholder:opacity-50 focus:border-hairline-strong focus:outline-none"
               />
-            </div>
+            </section>
           </div>
         </div>
       )}

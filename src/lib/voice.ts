@@ -560,44 +560,103 @@ export function startVoiceCapture(options: VoiceCaptureOptions): (() => void) | 
   };
 }
 
+let activePiperAudio: HTMLAudioElement | null = null;
+
 export function speakText(
   text: string,
-  options?: { rate?: number; voiceName?: string; onEnd?: () => void } | (() => void)
+  options?:
+    | {
+        rate?: number;
+        voiceName?: string;
+        piperEnabled?: boolean;
+        piperModelPath?: string;
+        duckAudio?: boolean;
+        onEnd?: () => void;
+      }
+    | (() => void)
 ): void {
   const opts = typeof options === 'function' ? { onEnd: options } : options || {};
-  if (!('speechSynthesis' in window)) {
-    opts.onEnd?.();
-    return;
-  }
-  window.speechSynthesis.cancel();
+  stopSpeaking();
   const clean = text.replace(/[*_`#]/g, '').trim();
   if (!clean) {
     opts.onEnd?.();
     return;
   }
-  const utterance = new SpeechSynthesisUtterance(clean);
-  utterance.lang = 'pt-BR';
-  utterance.rate = Math.max(0.75, Math.min(1.5, opts.rate ?? 1.05));
-  utterance.pitch = 1;
 
-  const voices = window.speechSynthesis.getVoices();
-  const preferred =
-    (opts.voiceName ? voices.find((v) => v.name === opts.voiceName) : null) ||
-    voices.find(
-      (v) =>
-        v.lang.toLowerCase().startsWith('pt-br') &&
-        /natural|google|microsoft|antonio|francisca|daniel/i.test(v.name)
-    ) ||
-    voices.find((v) => v.lang.toLowerCase().startsWith('pt-br')) ||
-    voices.find((v) => v.lang.toLowerCase().startsWith('pt'));
+  const finish = () => {
+    if (opts.duckAudio) void desktopBridge.duckAudio(false);
+    opts.onEnd?.();
+  };
 
-  if (preferred) utterance.voice = preferred;
-  utterance.onend = () => opts.onEnd?.();
-  utterance.onerror = () => opts.onEnd?.();
-  window.speechSynthesis.speak(utterance);
+  if (opts.duckAudio) {
+    void desktopBridge.duckAudio(true);
+  }
+
+  const fallbackSpeech = () => {
+    if (!('speechSynthesis' in window)) {
+      finish();
+      return;
+    }
+    const utterance = new SpeechSynthesisUtterance(clean);
+    utterance.lang = 'pt-BR';
+    utterance.rate = Math.max(0.75, Math.min(1.5, opts.rate ?? 1.05));
+    utterance.pitch = 1;
+
+    const voices = window.speechSynthesis.getVoices();
+    const preferred =
+      (opts.voiceName ? voices.find((v) => v.name === opts.voiceName) : null) ||
+      voices.find(
+        (v) =>
+          v.lang.toLowerCase().startsWith('pt-br') &&
+          /natural|google|microsoft|antonio|francisca|daniel/i.test(v.name)
+      ) ||
+      voices.find((v) => v.lang.toLowerCase().startsWith('pt-br')) ||
+      voices.find((v) => v.lang.toLowerCase().startsWith('pt'));
+
+    if (preferred) utterance.voice = preferred;
+    utterance.onend = finish;
+    utterance.onerror = finish;
+    window.speechSynthesis.speak(utterance);
+  };
+
+  if (opts.piperEnabled && isDesktopRuntime()) {
+    void desktopBridge
+      .speakWithPiper(clean, opts.piperModelPath)
+      .then((res) => {
+        if (res.ok && res.dataUrl) {
+          const audio = new Audio(res.dataUrl);
+          activePiperAudio = audio;
+          audio.playbackRate = Math.max(0.8, Math.min(1.4, opts.rate ?? 1.0));
+          audio.onended = () => {
+            if (activePiperAudio === audio) activePiperAudio = null;
+            finish();
+          };
+          audio.onerror = () => {
+            if (activePiperAudio === audio) activePiperAudio = null;
+            fallbackSpeech();
+          };
+          void audio.play().catch(() => fallbackSpeech());
+          return;
+        }
+        fallbackSpeech();
+      })
+      .catch(() => fallbackSpeech());
+    return;
+  }
+
+  fallbackSpeech();
 }
 
 export function stopSpeaking(): void {
+  if (activePiperAudio) {
+    try {
+      activePiperAudio.pause();
+      activePiperAudio.currentTime = 0;
+    } catch {
+      // ignore
+    }
+    activePiperAudio = null;
+  }
   if ('speechSynthesis' in window) {
     window.speechSynthesis.cancel();
   }

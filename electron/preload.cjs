@@ -27,12 +27,27 @@ contextBridge.exposeInMainWorld('novvaDesktop', {
     return () => ipcRenderer.removeListener('novva:navigate-tab', listener);
   },
 
-  getTelemetry: () => ipcRenderer.invoke('novva:telemetry'),
+  getTelemetry: (opts) => ipcRenderer.invoke('novva:telemetry', opts),
   killProcess: (pid) => ipcRenderer.invoke('novva:kill-process', pid),
   scanTemp: () => ipcRenderer.invoke('novva:scan-temp'),
   cleanTemp: () => ipcRenderer.invoke('novva:clean-temp'),
   openTarget: (target) => ipcRenderer.invoke('novva:open-target', target),
   mediaControl: (action) => ipcRenderer.invoke('novva:media-control', action),
+  getNowPlaying: () => ipcRenderer.invoke('novva:now-playing'),
+  duckAudio: (ducking) => ipcRenderer.invoke('novva:duck-audio', Boolean(ducking)),
+  captureActiveContext: () => ipcRenderer.invoke('novva:capture-context'),
+  fetchCalendar: (url) => ipcRenderer.invoke('novva:fetch-calendar', url),
+  fetchEmails: (cfg) => ipcRenderer.invoke('novva:fetch-emails', cfg),
+  getPiperStatus: () => ipcRenderer.invoke('novva:piper-status'),
+  speakWithPiper: (text, modelPath) => ipcRenderer.invoke('novva:piper-speak', { text, modelPath }),
+  toggleWidgetWindow: (show) => ipcRenderer.invoke('novva:toggle-widget', show),
+  getWidgetStatus: () => ipcRenderer.invoke('novva:widget-status'),
+  openFilePath: (filePath) => ipcRenderer.invoke('novva:file-open-path', filePath),
+  onQuickContext: (callback) => {
+    const listener = (_event, ctx) => callback(ctx);
+    ipcRenderer.on('novva:quick-context', listener);
+    return () => ipcRenderer.removeListener('novva:quick-context', listener);
+  },
 
   getAudioSessions: () => ipcRenderer.invoke('novva:audio-sessions'),
   setAppVolume: (appName, volumePercent, muted) =>

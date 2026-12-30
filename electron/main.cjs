@@ -14,11 +14,14 @@ const {
 } = require('electron');
 const bridge = require('./systemBridge.cjs');
 const voiceBridge = require('./voiceBridge.cjs');
+const mailBridge = require('./mailBridge.cjs');
+const ttsBridge = require('./ttsBridge.cjs');
 const { createUpdater } = require('./updater.cjs');
 
 let mainWindow = null; // Top Dynamic Island overlay
 let appWindow = null; // Full resizable desktop app window
 let onboardingWindow = null; // Initial setup & permissions window
+let widgetWindow = null; // Optional floating Desktop Widgets window
 let tray = null;
 let updater = null;
 
@@ -225,6 +228,62 @@ function createAppWindow(initialTab) {
   return appWindow;
 }
 
+function createWidgetWindow() {
+  if (widgetWindow && !widgetWindow.isDestroyed()) {
+    widgetWindow.showInactive();
+    return widgetWindow;
+  }
+
+  const display = screen.getPrimaryDisplay();
+  const { x: dx, y: dy, width: dw } = display.workArea;
+  const w = 264;
+  const h = 340;
+
+  widgetWindow = new BrowserWindow({
+    x: dx + dw - w - 20,
+    y: dy + 64,
+    width: w,
+    height: h,
+    icon: getIconPath('png'),
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: false,
+    backgroundColor: '#00000000',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  loadAppUrl(widgetWindow, 'widget');
+
+  widgetWindow.on('closed', () => {
+    widgetWindow = null;
+  });
+
+  return widgetWindow;
+}
+
+function toggleWidgetWindow(forceShow) {
+  const currentlyOpen = Boolean(widgetWindow && !widgetWindow.isDestroyed());
+  const next = typeof forceShow === 'boolean' ? forceShow : !currentlyOpen;
+  if (next) {
+    createWidgetWindow();
+    return true;
+  }
+  if (widgetWindow && !widgetWindow.isDestroyed()) {
+    widgetWindow.close();
+  }
+  return false;
+}
+
 function startFullscreenWatcher() {
   if (autoHidePollTimer) clearInterval(autoHidePollTimer);
   autoHidePollTimer = setInterval(async () => {
@@ -308,10 +367,20 @@ function registerShortcuts() {
   globalShortcut.register('Alt+Q', () => sendShortcut('toggle-radial'));
   globalShortcut.register('Alt+T', () => sendShortcut('open-translate'));
   globalShortcut.register('Alt+J', () => sendShortcut('toggle-hud'));
+  globalShortcut.register('Alt+A', async () => {
+    const ctx = await bridge.captureActiveContext();
+    if (!mainWindow || mainWindow.isDestroyed()) createBarWindow();
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    manualHidden = false;
+    hiddenByAutoHide = false;
+    mainWindow.show();
+    mainWindow.focus();
+    mainWindow.webContents.send('novva:quick-context', ctx);
+  });
 }
 
 function broadcastEvent(channel, payload, excludeWebContentsId) {
-  for (const win of [mainWindow, appWindow, onboardingWindow]) {
+  for (const win of [mainWindow, appWindow, onboardingWindow, widgetWindow]) {
     if (win && !win.isDestroyed() && win.webContents.id !== excludeWebContentsId) {
       win.webContents.send(channel, payload);
     }
@@ -401,12 +470,24 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('novva:telemetry', () => bridge.getTelemetry());
+  ipcMain.handle('novva:telemetry', (_e, opts) => bridge.getTelemetry(opts || {}));
   ipcMain.handle('novva:kill-process', (_e, pid) => bridge.killProcess(pid));
   ipcMain.handle('novva:scan-temp', () => bridge.scanAndCleanTemp(true));
   ipcMain.handle('novva:clean-temp', () => bridge.scanAndCleanTemp(false));
   ipcMain.handle('novva:open-target', (_e, target) => bridge.openTarget(target));
   ipcMain.handle('novva:media-control', (_e, action) => bridge.mediaControl(action));
+  ipcMain.handle('novva:now-playing', () => bridge.getNowPlaying());
+  ipcMain.handle('novva:duck-audio', (_e, ducking) => bridge.duckMediaVolume(Boolean(ducking)));
+  ipcMain.handle('novva:capture-context', () => bridge.captureActiveContext());
+  ipcMain.handle('novva:fetch-calendar', (_e, url) => bridge.fetchCalendarIcs(url));
+  ipcMain.handle('novva:fetch-emails', (_e, cfg) => mailBridge.fetchRecentEmails(cfg || {}));
+  ipcMain.handle('novva:piper-status', () => ttsBridge.getPiperStatus());
+  ipcMain.handle('novva:piper-speak', (_e, { text, modelPath }) =>
+    ttsBridge.synthesizePiperWav(text, modelPath)
+  );
+  ipcMain.handle('novva:toggle-widget', (_e, show) => toggleWidgetWindow(show));
+  ipcMain.handle('novva:widget-status', () => Boolean(widgetWindow && !widgetWindow.isDestroyed()));
+  ipcMain.handle('novva:file-open-path', (_e, filePath) => bridge.openFilePath(filePath));
 
   ipcMain.handle('novva:audio-sessions', () => bridge.getAudioSessions());
   ipcMain.handle('novva:set-app-volume', (_e, { appName, volumePercent, muted }) =>
@@ -535,10 +616,17 @@ app.whenReady().then(() => {
   createTray();
   registerShortcuts();
   screen.on('display-metrics-changed', () => positionBarWindow(currentMode));
-  voiceBridge.warmUp();
+
+  // Lazy-load Whisper STT only when wake-word is explicitly enabled (saves ~400 MB RAM on boot!)
+  const saved = readStoredState();
+  if (saved?.settings?.wakeWordEnabled) {
+    voiceBridge.warmUp();
+  }
+  if (saved?.settings?.desktopWidgetsEnabled) {
+    createWidgetWindow();
+  }
 
   // Show normal Onboarding & Permissions window first if not completed yet!
-  const saved = readStoredState();
   if (saved?.settings?.onboardingDone) {
     createBarWindow();
   } else {
@@ -549,6 +637,7 @@ app.whenReady().then(() => {
 app.on('will-quit', () => {
   if (autoHidePollTimer) clearInterval(autoHidePollTimer);
   voiceBridge.dispose();
+  bridge.dispose();
   updater?.dispose?.();
   globalShortcut.unregisterAll();
 });

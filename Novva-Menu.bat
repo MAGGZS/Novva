@@ -15,27 +15,31 @@ echo   0. Sair
 echo.
 set /p OP="Escolha uma opcao [1-5]: "
 
+set "PM=npm"
+where pnpm >nul 2>&1
+if not errorlevel 1 set "PM=pnpm"
+
 if "%OP%"=="1" (
   call "%~dp0Iniciar-Novva.bat"
   exit /b 0
 )
 if "%OP%"=="2" (
-  call pnpm electron:dev
+  call %PM% run electron:dev
   pause
   exit /b 0
 )
 if "%OP%"=="3" (
-  call pnpm dev
+  call %PM% run dev
   pause
   exit /b 0
 )
 if "%OP%"=="4" (
-  call pnpm run build
+  call %PM% run build
   pause
   exit /b 0
 )
 if "%OP%"=="5" (
-  call pnpm dist:win
+  call %PM% run dist:win
   pause
   exit /b 0
 )

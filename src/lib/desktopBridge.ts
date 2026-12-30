@@ -1,15 +1,21 @@
 import type {
   AudioSession,
   BarPosition,
+  CalendarEventItem,
   CaptureSource,
   CodingCliEvent,
   CodingCliId,
   CodingCliStatus,
   DeepOptimizeResult,
   DesktopOrganizePreview,
+  EmailSummaryItem,
   GameModeProResult,
+  ImapConfig,
   NovvaPersistedState,
+  NowPlayingSnapshot,
+  PiperStatus,
   PowerPlanId,
+  QuickContextPayload,
   TelemetrySnapshot,
   UpdateState,
   WindowsTweakId,
@@ -31,7 +37,7 @@ interface DesktopApi {
   windowControl: (action: 'minimize' | 'maximize' | 'close' | 'to-island') => void;
   onStateSynced: (cb: (state: NovvaPersistedState) => void) => () => void;
   onNavigateTab: (cb: (tab: string) => void) => () => void;
-  getTelemetry: () => Promise<TelemetrySnapshot>;
+  getTelemetry: (opts?: { light?: boolean; includeGpu?: boolean }) => Promise<TelemetrySnapshot>;
   killProcess: (pid: number) => Promise<{ ok: boolean; message: string }>;
   scanTemp: () => Promise<{ ok: boolean; mb: number; filesCount: number; filesRemoved: number }>;
   cleanTemp: () => Promise<{ ok: boolean; mb: number; filesCount: number; filesRemoved: number }>;
@@ -39,6 +45,22 @@ interface DesktopApi {
   mediaControl: (
     action: 'playpause' | 'next' | 'prev' | 'mute' | 'volup' | 'voldown'
   ) => Promise<{ ok: boolean; message?: string }>;
+  getNowPlaying: () => Promise<NowPlayingSnapshot | null>;
+  duckAudio: (ducking: boolean) => Promise<{ ok: boolean; duckedApp?: string }>;
+  captureActiveContext: () => Promise<QuickContextPayload>;
+  fetchCalendar: (url: string) => Promise<{ ok: boolean; events: CalendarEventItem[]; message: string }>;
+  fetchEmails: (
+    cfg: ImapConfig & { limit?: number }
+  ) => Promise<{ ok: boolean; emails: EmailSummaryItem[]; unreadCount?: number; message: string }>;
+  getPiperStatus: () => Promise<PiperStatus>;
+  speakWithPiper: (
+    text: string,
+    modelPath?: string
+  ) => Promise<{ ok: boolean; dataUrl: string | null; message?: string }>;
+  toggleWidgetWindow: (show?: boolean) => Promise<boolean>;
+  getWidgetStatus: () => Promise<boolean>;
+  openFilePath: (filePath: string) => Promise<{ ok: boolean; message: string }>;
+  onQuickContext: (cb: (ctx: QuickContextPayload) => void) => () => void;
   getAudioSessions: () => Promise<AudioSession[]>;
   setAppVolume: (
     appName: string,
@@ -196,9 +218,9 @@ export const desktopBridge = {
     return () => {};
   },
 
-  async getTelemetry(): Promise<TelemetrySnapshot> {
+  async getTelemetry(opts?: { light?: boolean; includeGpu?: boolean }): Promise<TelemetrySnapshot> {
     if (window.novvaDesktop) {
-      return window.novvaDesktop.getTelemetry();
+      return window.novvaDesktop.getTelemetry(opts);
     }
     simCpu = Math.max(6, Math.min(88, Math.round(simCpu + (Math.random() - 0.48) * 10)));
     simRam = Math.max(32, Math.min(82, Math.round(simRam + (Math.random() - 0.5) * 3)));
@@ -278,6 +300,81 @@ export const desktopBridge = {
   async mediaControl(action: 'playpause' | 'next' | 'prev' | 'mute' | 'volup' | 'voldown') {
     if (window.novvaDesktop) return window.novvaDesktop.mediaControl(action);
     return { ok: true, message: `Mídia: ${action}` };
+  },
+
+  async getNowPlaying(): Promise<NowPlayingSnapshot | null> {
+    if (window.novvaDesktop) return window.novvaDesktop.getNowPlaying();
+    return null;
+  },
+
+  async duckAudio(ducking: boolean): Promise<{ ok: boolean; duckedApp?: string }> {
+    if (window.novvaDesktop) return window.novvaDesktop.duckAudio(ducking);
+    return { ok: true };
+  },
+
+  async captureActiveContext(): Promise<QuickContextPayload> {
+    if (window.novvaDesktop) return window.novvaDesktop.captureActiveContext();
+    let clip = '';
+    try {
+      clip = await navigator.clipboard.readText();
+    } catch {
+      clip = '';
+    }
+    return { selectedText: clip, screenshotDataUrl: null, capturedAt: Date.now() };
+  },
+
+  async fetchCalendar(
+    url: string
+  ): Promise<{ ok: boolean; events: CalendarEventItem[]; message: string }> {
+    if (window.novvaDesktop) return window.novvaDesktop.fetchCalendar(url);
+    return { ok: false, events: [], message: 'Calendário .ics disponível no app desktop.' };
+  },
+
+  async fetchEmails(
+    cfg: ImapConfig & { limit?: number }
+  ): Promise<{ ok: boolean; emails: EmailSummaryItem[]; unreadCount?: number; message: string }> {
+    if (window.novvaDesktop) return window.novvaDesktop.fetchEmails(cfg);
+    return { ok: false, emails: [], message: 'Leitura de e-mail IMAP disponível no app desktop.' };
+  },
+
+  async getPiperStatus(): Promise<PiperStatus> {
+    if (window.novvaDesktop) return window.novvaDesktop.getPiperStatus();
+    return { available: false, binaryPath: null, models: [] };
+  },
+
+  async speakWithPiper(
+    text: string,
+    modelPath?: string
+  ): Promise<{ ok: boolean; dataUrl: string | null; message?: string }> {
+    if (window.novvaDesktop) return window.novvaDesktop.speakWithPiper(text, modelPath);
+    return { ok: false, dataUrl: null, message: 'Piper disponível apenas no desktop.' };
+  },
+
+  async toggleWidgetWindow(show?: boolean): Promise<boolean> {
+    if (window.novvaDesktop) return window.novvaDesktop.toggleWidgetWindow(show);
+    return false;
+  },
+
+  async getWidgetStatus(): Promise<boolean> {
+    if (window.novvaDesktop) return window.novvaDesktop.getWidgetStatus();
+    return false;
+  },
+
+  async openFilePath(filePath: string): Promise<{ ok: boolean; message: string }> {
+    if (window.novvaDesktop) return window.novvaDesktop.openFilePath(filePath);
+    return { ok: false, message: 'Abertura direta disponível no modo desktop.' };
+  },
+
+  onQuickContext(cb: (ctx: QuickContextPayload) => void): () => void {
+    if (window.novvaDesktop) return window.novvaDesktop.onQuickContext(cb);
+    const handler = (e: KeyboardEvent) => {
+      if (e.altKey && e.code === 'KeyA') {
+        e.preventDefault();
+        void desktopBridge.captureActiveContext().then(cb);
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
   },
 
   async getAudioSessions(): Promise<AudioSession[]> {

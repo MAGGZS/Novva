@@ -161,76 +161,95 @@ export function SystemView({
   };
 
   return (
-    <div className="grid h-full grid-cols-1 divide-y divide-hairline overflow-y-auto sm:grid-cols-12 sm:divide-x sm:divide-y-0 sm:overflow-hidden">
-      {/* Left workbench: Live metrics + Sparklines + Top processes + Temp cleanup */}
-      <div className="flex flex-col gap-3 pb-4 sm:col-span-7 sm:pb-0 sm:pr-5">
-        <div className="grid grid-cols-3 gap-4 border-b border-hairline pb-3">
-          <div>
-            <div className="text-[10px] uppercase ink-3">Saúde</div>
-            <div className={cn('mt-0.5 font-mono text-2xl font-semibold tabular-nums', accent.text)}>
+    <div className="grid h-full min-h-0 grid-cols-1 gap-2.5 overflow-y-auto sm:grid-cols-12 sm:overflow-hidden">
+      {/* Left workbench: Live metrics + Processes + Temp cleanup Bento stack */}
+      <div className="flex min-h-0 flex-col gap-2.5 sm:col-span-7">
+        {/* Live Metrics + Sparklines Bento Card */}
+        <section
+          aria-label="Métricas em tempo real"
+          className="bento-card grid shrink-0 grid-cols-3 gap-2 rounded-2xl border border-hairline p-2.5"
+        >
+          <div className="flex flex-col justify-between rounded-xl border border-hairline surface-inset p-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-semibold uppercase tracking-wider ink-3">Saúde</span>
+              <span className={cn('size-1.5 rounded-full', accent.dot)} />
+            </div>
+            <div className={cn('mt-1 font-mono text-2xl font-bold leading-none tabular-nums', accent.text)}>
               {telemetry?.score ?? '--'}
             </div>
-            <div className="mt-1 truncate text-[10px] ink-3">
+            <div className="mt-1.5 truncate font-mono text-[10px] ink-3">
               {telemetry?.gpu?.tempC ? `GPU ${telemetry.gpu.tempC}°C` : telemetry?.hostname || 'Local'}
             </div>
           </div>
 
-          <div>
-            <div className="flex items-baseline justify-between">
-              <span className="text-[10px] uppercase ink-3">CPU</span>
-              <span className="font-mono text-xs font-semibold ink-1 tabular-nums">
+          <div className="flex flex-col justify-between rounded-xl border border-hairline surface-inset p-2.5">
+            <div className="flex items-baseline justify-between gap-1">
+              <span className="text-[10px] font-semibold uppercase tracking-wider ink-3">CPU</span>
+              <span className="font-mono text-xs font-bold ink-1 tabular-nums">
                 {telemetry ? `${telemetry.cpu}%` : '--'}
               </span>
             </div>
             <div className="mt-1.5">
-              <Sparkline values={cpuHistory} stroke={accent.stroke} height={32} />
+              <Sparkline values={cpuHistory} stroke={accent.stroke} height={34} />
             </div>
           </div>
 
-          <div>
-            <div className="flex items-baseline justify-between">
-              <span className="text-[10px] uppercase ink-3">RAM</span>
-              <span className="font-mono text-xs font-semibold ink-1 tabular-nums">
+          <div className="flex flex-col justify-between rounded-xl border border-hairline surface-inset p-2.5">
+            <div className="flex items-baseline justify-between gap-1">
+              <span className="text-[10px] font-semibold uppercase tracking-wider ink-3">RAM</span>
+              <span className="font-mono text-xs font-bold ink-1 tabular-nums">
                 {telemetry ? `${telemetry.ramUsedGB}/${telemetry.ramTotalGB}G` : '--'}
               </span>
             </div>
             <div className="mt-1.5">
-              <Sparkline values={ramHistory} stroke="#71717c" height={32} />
+              <Sparkline values={ramHistory} stroke="#71717c" height={34} />
             </div>
           </div>
-        </div>
+        </section>
 
-        {/* Processes */}
-        <div className="flex-1">
-          <div className="flex items-center justify-between">
-            <SectionLabel>Processos por memória</SectionLabel>
+        {/* Processes Bento Card */}
+        <section
+          aria-label="Processos por memória"
+          className="bento-card flex min-h-0 flex-1 flex-col rounded-2xl border border-hairline p-3"
+        >
+          <div className="flex shrink-0 items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <SectionLabel>Processos por memória</SectionLabel>
+              <span className="rounded-full border border-hairline surface-inset px-1.5 py-0.5 font-mono text-[10px] font-semibold ink-2 tabular-nums">
+                {telemetry?.processes.length ?? 0}
+              </span>
+            </div>
             <button
               type="button"
               onClick={onRefresh}
               aria-label="Atualizar processos"
-              className="novva-press flex size-6 items-center justify-center rounded-md ink-3 hover-ink-1"
+              className="novva-press focus-ring flex size-6 items-center justify-center rounded-lg border border-hairline surface-inset ink-3 hover:border-hairline-strong hover-ink-1"
             >
-              <RefreshCw className="size-3.5" />
+              <RefreshCw className="size-3" />
             </button>
           </div>
 
-          <div className="mt-1.5 max-h-36 divide-y divide-hairline overflow-y-auto pr-1">
+          <div className="mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
             {(telemetry?.processes || []).map((proc) => (
               <div
                 key={proc.pid}
-                className="flex items-center justify-between gap-2 py-1.5 text-xs"
+                className="group flex items-center justify-between gap-2 rounded-xl border border-transparent px-2 py-1.5 text-xs hover:border-hairline hover:bg-white/[0.03]"
               >
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="truncate font-medium ink-1">{proc.name}</span>
-                  <span className="font-mono text-[10px] ink-4 tabular-nums">{proc.pid}</span>
+                  <span className="rounded border border-hairline surface-inset px-1 py-0.5 font-mono text-[9px] ink-4 tabular-nums">
+                    {proc.pid}
+                  </span>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-[11px] ink-3 tabular-nums">{proc.memMB} MB</span>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className="font-mono text-[11px] font-medium ink-2 tabular-nums">
+                    {proc.memMB} MB
+                  </span>
                   <button
                     type="button"
                     onClick={() => setProcessToKill(proc)}
                     aria-label={`Encerrar ${proc.name}`}
-                    className="novva-press flex size-6 items-center justify-center rounded-md ink-3 hover:bg-rose-500/15 hover:text-rose-400"
+                    className="novva-press flex size-6 items-center justify-center rounded-lg border border-transparent ink-4 hover:border-rose-500/30 hover:bg-rose-500/15 hover:text-rose-400"
                   >
                     <X className="size-3" />
                   </button>
@@ -238,14 +257,17 @@ export function SystemView({
               </div>
             ))}
           </div>
-        </div>
+        </section>
 
-        {/* Inline safe temp cleanup + deep optimize strip */}
-        <div className="space-y-1.5 border-t border-hairline pt-2.5 text-xs">
+        {/* Safe Temp Cleanup + Deep Optimize Bento Strip */}
+        <section
+          aria-label="Limpeza e otimização"
+          className="bento-card shrink-0 space-y-1.5 rounded-2xl border border-hairline px-3 py-2.5 text-xs"
+        >
           <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <span className="font-medium ink-2">Temporários</span>
-              <span className="ml-2 font-mono text-[11px] ink-3 tabular-nums">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="text-[11px] font-semibold ink-2">Temporários</span>
+              <span className="rounded-md border border-hairline surface-inset px-1.5 py-0.5 font-mono text-[10px] ink-2 tabular-nums">
                 {tempScan ? `${tempScan.mb} MB` : '...'}
               </span>
             </div>
@@ -254,7 +276,7 @@ export function SystemView({
                 type="button"
                 disabled={cleaning || !tempScan || tempScan.filesCount === 0}
                 onClick={() => setConfirmCleanOpen(true)}
-                className="novva-press inline-flex items-center gap-1 rounded-lg border border-hairline surface-panel px-2 py-1 text-[11px] font-medium ink-2 hover:border-hairline-strong hover-ink-1 disabled:opacity-40"
+                className="novva-press focus-ring inline-flex items-center gap-1 rounded-xl border border-hairline surface-inset px-2.5 py-1 text-[11px] font-medium ink-2 hover:border-hairline-strong hover-ink-1 disabled:opacity-40"
               >
                 <Trash2 className="size-3" />
                 {cleaning ? '...' : 'Limpar'}
@@ -264,7 +286,7 @@ export function SystemView({
                 disabled={deepRunning}
                 onClick={() => setConfirmDeepOpen(true)}
                 className={cn(
-                  'novva-press inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium disabled:opacity-40',
+                  'novva-press focus-ring inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-bold shadow-xs disabled:opacity-40',
                   accent.bgSolid
                 )}
               >
@@ -274,17 +296,20 @@ export function SystemView({
             </div>
           </div>
           {deepReport && (
-            <div className="truncate font-mono text-[10px] ink-3 tabular-nums">
+            <div className="truncate rounded-lg border border-hairline surface-inset px-2 py-1 font-mono text-[10px] ink-3 tabular-nums">
               {deepReport.tempFreedMB} MB · RAM {deepReport.beforeRamPercent}% → {deepReport.afterRamPercent}% ·{' '}
               {deepReport.restorePointCreated ? 'Restauração OK' : 'Sem ponto admin'}
             </div>
           )}
-        </div>
+        </section>
       </div>
 
-      {/* Right workbench: Per-App Audio OR Game/Tweaks */}
-      <div className="flex flex-col gap-3 pt-4 sm:col-span-5 sm:pl-5 sm:pt-0">
-        <div className="flex items-center justify-between gap-2">
+      {/* Right workbench Bento Card: Per-App Audio OR Game/Tweaks */}
+      <section
+        aria-label="Áudio por app e modo game"
+        className="bento-card flex min-h-0 flex-col gap-3 rounded-2xl border border-hairline p-3 sm:col-span-5"
+      >
+        <div className="flex shrink-0 items-center justify-between gap-2">
           <SegmentedControl
             layoutGroupId="system-right-tab"
             size="xs"
@@ -300,9 +325,9 @@ export function SystemView({
               type="button"
               onClick={() => void loadAudio()}
               aria-label="Atualizar mixer"
-              className="novva-press flex size-6 items-center justify-center rounded-md ink-3 hover-ink-1"
+              className="novva-press focus-ring flex size-6 items-center justify-center rounded-lg border border-hairline surface-inset ink-3 hover:border-hairline-strong hover-ink-1"
             >
-              <RefreshCw className={cn('size-3.5', loadingAudio && 'animate-spin')} />
+              <RefreshCw className={cn('size-3', loadingAudio && 'animate-spin')} />
             </button>
           ) : (
             <button
@@ -310,10 +335,10 @@ export function SystemView({
               disabled={togglingGame}
               onClick={() => void handleProMaxToggle(!gameModeActive)}
               className={cn(
-                'novva-press inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium disabled:opacity-40',
+                'novva-press focus-ring inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-semibold disabled:opacity-40',
                 gameModeActive
                   ? accent.bgSolid
-                  : 'border border-hairline surface-panel ink-2 hover-ink-1'
+                  : 'border border-hairline surface-inset ink-2 hover:border-hairline-strong hover-ink-1'
               )}
             >
               <Gamepad2 className="size-3" />
@@ -323,26 +348,33 @@ export function SystemView({
         </div>
 
         {rightPane === 'audio' ? (
-          <div className="flex-1 space-y-2.5 overflow-y-auto pr-0.5">
+          <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
             {audioSessions.length === 0 ? (
-              <p className="py-6 text-xs ink-3 text-pretty">
-                Nenhum app reproduzindo áudio. Abra Spotify, Chrome ou Discord e atualize.
-              </p>
+              <div className="flex h-full min-h-[120px] flex-col items-center justify-center rounded-xl border border-dashed border-hairline bg-white/[0.015] px-4 py-5 text-center">
+                <Volume2 className="size-5 ink-4" />
+                <p className="mt-1.5 text-xs font-medium ink-2">Nenhum áudio ativo</p>
+                <p className="mt-0.5 text-[11px] ink-4 text-pretty">
+                  Abra Spotify, Chrome ou Discord e clique em atualizar.
+                </p>
+              </div>
             ) : (
               audioSessions.map((session) => (
-                <div key={`${session.name}-${session.pid}`} className="flex items-center gap-2.5">
+                <div
+                  key={`${session.name}-${session.pid}`}
+                  className="flex items-center gap-2 rounded-xl border border-hairline surface-inset px-2.5 py-2"
+                >
                   <button
                     type="button"
                     onClick={() => void handleMuteToggle(session)}
                     aria-label={session.muted ? `Reativar ${session.name}` : `Silenciar ${session.name}`}
                     className={cn(
-                      'novva-press flex size-6 shrink-0 items-center justify-center rounded-md',
-                      session.muted ? 'bg-rose-500/15 text-rose-400' : 'ink-3 hover-ink-1'
+                      'novva-press flex size-6 shrink-0 items-center justify-center rounded-lg',
+                      session.muted ? 'bg-rose-500/15 text-rose-400' : 'ink-3 hover:bg-white/5 hover-ink-1'
                     )}
                   >
                     {session.muted ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
                   </button>
-                  <span className="w-20 shrink-0 truncate text-xs ink-1">{session.name}</span>
+                  <span className="w-20 shrink-0 truncate text-xs font-medium ink-1">{session.name}</span>
                   <PrecisionSlider
                     value={session.volume}
                     disabled={session.muted}
@@ -358,9 +390,9 @@ export function SystemView({
             )}
           </div>
         ) : (
-          <div className="flex flex-1 flex-col gap-3 overflow-y-auto pr-0.5">
+          <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pr-0.5">
             {gameProReport && (
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-hairline surface-inset px-2.5 py-2 text-[11px]">
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-hairline surface-inset px-3 py-2 text-[11px]">
                 <div className="font-mono tabular-nums">
                   <div className="ink-3">
                     CPU {gameProReport.before.cpu}% →{' '}
@@ -376,7 +408,7 @@ export function SystemView({
                     type="button"
                     disabled={togglingGame}
                     onClick={() => void handleProMaxToggle(false)}
-                    className="novva-press inline-flex items-center gap-1 rounded-md border border-hairline surface-panel px-2 py-1 text-[10px] font-medium ink-2 hover-ink-1"
+                    className="novva-press inline-flex items-center gap-1 rounded-lg border border-hairline surface-panel px-2 py-1 text-[10px] font-medium ink-2 hover-ink-1"
                   >
                     <RotateCcw className="size-3" />
                     Desfazer
@@ -385,8 +417,8 @@ export function SystemView({
               </div>
             )}
 
-            <div>
-              <SectionLabel className="mb-1.5">Energia</SectionLabel>
+            <div className="rounded-xl border border-hairline surface-inset p-2.5">
+              <SectionLabel className="mb-2">Plano de energia</SectionLabel>
               <div className="grid grid-cols-3 gap-1">
                 {[
                   { id: 'power-saver' as const, label: 'Economia' },
@@ -398,10 +430,10 @@ export function SystemView({
                     type="button"
                     onClick={() => void handlePowerSelect(plan.id)}
                     className={cn(
-                      'novva-press rounded-lg border py-1.5 text-[11px] font-medium',
+                      'novva-press focus-ring rounded-lg border py-1.5 text-[11px] font-semibold',
                       powerPlan === plan.id
                         ? cn('border-transparent', accent.bgSolid)
-                        : 'border-hairline surface-inset ink-2 hover-ink-1'
+                        : 'border-hairline surface-panel ink-2 hover:border-hairline-strong hover-ink-1'
                     )}
                   >
                     {plan.label}
@@ -410,7 +442,7 @@ export function SystemView({
               </div>
             </div>
 
-            <div className="divide-y divide-hairline border-t border-hairline pt-1">
+            <div className="divide-y divide-hairline rounded-xl border border-hairline surface-inset px-2.5 py-1">
               {TWEAKS.map((tw) => (
                 <ToggleSwitch
                   key={tw.id}
@@ -424,7 +456,7 @@ export function SystemView({
             </div>
           </div>
         )}
-      </div>
+      </section>
 
       <ConfirmDialog
         open={Boolean(processToKill)}

@@ -1,10 +1,20 @@
-import type { NovvaPersistedState } from '@/types/novva';
+import type { BarCustomization, NovvaPersistedState, PillWidgetId } from '@/types/novva';
 
-export const DEFAULT_BAR_CONFIG = {
-  layout: 'classic' as const,
-  shape: 'notch' as const,
-  position: 'top-center' as const,
-  surface: 'obsidian' as const,
+export const DEFAULT_PILL_WIDGETS: PillWidgetId[] = [
+  'mascot',
+  'brand',
+  'media',
+  'cpu',
+  'ram',
+  'clock',
+  'mic',
+];
+
+export const DEFAULT_BAR_CONFIG: BarCustomization = {
+  layout: 'classic',
+  shape: 'notch',
+  position: 'top-center',
+  surface: 'obsidian',
   customAccentHex: '#9bf35a',
   collapsedWidth: 348,
   expandedWidth: 856,
@@ -19,6 +29,13 @@ export const DEFAULT_BAR_CONFIG = {
   showClock: true,
   showWeather: false,
   showMic: true,
+  pillWidgets: [...DEFAULT_PILL_WIDGETS],
+  pillMediaStyle: 'compact',
+  pillClockSeconds: false,
+  pillGlowIntensity: 18,
+  pillCustomText: '',
+  pillDivider: 'dot',
+  pillAutoWidth: true,
 };
 
 export const DEFAULT_MASCOT_CONFIG = {
@@ -46,17 +63,28 @@ export const DEFAULT_STATE: NovvaPersistedState = {
     voiceReply: false,
     voiceRate: 1.05,
     voiceName: '',
+    piperEnabled: false,
+    piperModelPath: '',
+    audioDucking: true,
     micDeviceId: '',
     callSound: 'crystal',
     clipboardMediaWatch: true,
-    wakeWordEnabled: true,
+    wakeWordEnabled: false,
     hoverToOpen: false,
     autoHideFullscreen: true,
     autoHideBrowser: true,
+    desktopWidgetsEnabled: false,
     gameModeActive: false,
     city: 'São Paulo',
     updateSource: 'MAGGZS/Novva',
     todoistToken: '',
+    calendarIcsUrl: '',
+    imap: {
+      host: 'imap.gmail.com',
+      port: 993,
+      user: '',
+      password: '',
+    },
     ai: {
       provider: 'local-rules',
       ollamaUrl: 'http://localhost:11434',
@@ -87,5 +115,7 @@ export const DEFAULT_STATE: NovvaPersistedState = {
   routines: [],
   webhooks: [],
   whatsappPins: [],
+  clipboardHistory: [],
+  fileTray: [],
   messages: [],
 };

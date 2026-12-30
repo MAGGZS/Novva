@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { ArrowUp, Mic, MicOff, X } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import type { AccentTokens } from '@/lib/accent';
 import { NovvaMascot } from '@/components/NovvaMascot';
+import { JarvisOrb } from '@/components/JarvisOrb';
 import type {
   ActiveTimer,
   AssistantMood,
@@ -28,6 +29,7 @@ interface FocusHudProps {
   activeTimer: ActiveTimer | null;
   lastReply: string | null;
   listening: boolean;
+  micLevel?: number;
   privacyBlur: boolean;
   onToggleVoice: () => void;
   onSubmitPrompt: (prompt: string) => void;
@@ -38,96 +40,6 @@ function formatTimer(seconds: number): string {
   const m = Math.floor(seconds / 60);
   const s = seconds % 60;
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
-function WireframeOrb({ active, stroke }: { active: boolean; stroke: string }) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const size = 220;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = size * dpr;
-    canvas.height = size * dpr;
-    ctx.scale(dpr, dpr);
-
-    // Precompute fibonacci sphere points (120 crisp minimal dots)
-    const count = 120;
-    const points: Array<[number, number, number]> = [];
-    const golden = Math.PI * (3 - Math.sqrt(5));
-    for (let i = 0; i < count; i += 1) {
-      const y = 1 - (i / (count - 1)) * 2;
-      const r = Math.sqrt(1 - y * y);
-      const theta = golden * i;
-      points.push([Math.cos(theta) * r, y, Math.sin(theta) * r]);
-    }
-
-    let angle = 0;
-    let raf = 0;
-
-    const draw = () => {
-      ctx.clearRect(0, 0, size, size);
-      const cx = size / 2;
-      const cy = size / 2;
-      const pulse = active ? 1 + Math.sin(angle * 4) * 0.06 : 1;
-      const radius = 84 * pulse;
-
-      // Subtle outer precision ring
-      ctx.beginPath();
-      ctx.arc(cx, cy, radius + 12, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      const cosY = Math.cos(angle);
-      const sinY = Math.sin(angle);
-      const cosX = Math.cos(0.32);
-      const sinX = Math.sin(0.32);
-
-      for (const [px, py, pz] of points) {
-        const x1 = px * cosY - pz * sinY;
-        const z1 = px * sinY + pz * cosY;
-        const y2 = py * cosX - z1 * sinX;
-        const z2 = py * sinX + z1 * cosX;
-
-        const depth = (z2 + 1.4) / 2.4;
-        const sx = cx + x1 * radius;
-        const sy = cy + y2 * radius;
-        const dotR = 0.8 + depth * (active ? 1.7 : 1.15);
-
-        ctx.beginPath();
-        ctx.arc(sx, sy, dotR, 0, Math.PI * 2);
-        ctx.fillStyle = active ? stroke : 'rgba(244, 244, 246, 0.72)';
-        ctx.globalAlpha = Math.max(0.12, depth * (active ? 0.9 : 0.55));
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-
-      if (!reduced) {
-        angle += active ? 0.022 : 0.006;
-        raf = window.requestAnimationFrame(draw);
-      }
-    };
-
-    draw();
-    return () => {
-      if (raf) window.cancelAnimationFrame(raf);
-    };
-  }, [active, stroke]);
-
-  return (
-    <canvas
-      ref={canvasRef}
-      style={{ width: 220, height: 220 }}
-      className="pointer-events-none"
-      aria-hidden="true"
-    />
-  );
 }
 
 export function FocusHud({
@@ -144,6 +56,7 @@ export function FocusHud({
   activeTimer,
   lastReply,
   listening,
+  micLevel = 0,
   privacyBlur,
   onToggleVoice,
   onSubmitPrompt,
@@ -160,7 +73,6 @@ export function FocusHud({
   }, [onClose]);
 
   const pendingTasks = tasks.filter((t) => !t.done).slice(0, 3);
-  const isActiveVoice = mood === 'listening' || mood === 'speaking' || mood === 'thinking';
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -208,8 +120,8 @@ export function FocusHud({
 
       {/* Focal center: 3D wireframe reactive orb + hero time */}
       <div className="mx-auto flex w-full max-w-2xl flex-col items-center gap-7">
-        <div className="relative flex size-56 items-center justify-center">
-          <WireframeOrb active={isActiveVoice} stroke={accent.hex} />
+        <div className="relative flex size-60 items-center justify-center">
+          <JarvisOrb accentHex={accent.hex} mood={mood} micLevel={micLevel} size={240} />
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
             <span className="font-mono text-4xl font-semibold tracking-tight ink-1 tabular-nums">
               {activeTimer ? formatTimer(activeTimer.remainingSeconds) : clockText}

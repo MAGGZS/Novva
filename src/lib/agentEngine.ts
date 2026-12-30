@@ -1,6 +1,7 @@
 import { desktopBridge } from '@/lib/desktopBridge';
 import type {
   AssistantMood,
+  ChatAttachment,
   ChatMessage,
   CodingCliId,
   CustomPhrase,
@@ -30,6 +31,7 @@ export interface AgentContext {
   history: ChatMessage[];
   weather: WeatherSnapshot | null;
   quotes: QuotesSnapshot | null;
+  attachments?: ChatAttachment[];
   onStreamToken?: (accumulatedText: string) => void;
 }
 
@@ -523,8 +525,62 @@ function buildSystemPrompt(ctx: AgentContext): string {
 function buildRecentHistory(ctx: AgentContext): Array<{ role: 'user' | 'assistant'; content: string }> {
   return ctx.history
     .slice(-10)
-    .filter((m) => m.content.trim().length > 0)
-    .map((m) => ({ role: m.role, content: m.content }));
+    .filter((m) => m.content.trim().length > 0 || (m.attachments && m.attachments.length > 0))
+    .map((m) => {
+      const attachNote =
+        m.attachments && m.attachments.length > 0
+          ? `\n[Anexos: ${m.attachments.map((a) => a.name).join(', ')}]`
+          : '';
+      return { role: m.role, content: `${m.content}${attachNote}`.trim() };
+    });
+}
+
+function buildTextWithAttachments(prompt: string, attachments?: ChatAttachment[]): string {
+  if (!attachments || attachments.length === 0) return prompt;
+  const blocks: string[] = [];
+  for (const att of attachments) {
+    if (att.kind === 'quote' && att.textContent) {
+      blocks.push(`[Mensagem citada (${att.name})]:\n${att.textContent}`);
+    } else if (att.kind === 'file') {
+      if (att.textContent) {
+        blocks.push(`[Arquivo anexado: ${att.name}]\n${att.textContent}`);
+      } else {
+        blocks.push(`[Arquivo anexado: ${att.name}${att.mimeType ? ` (${att.mimeType})` : ''}]`);
+      }
+    } else if (att.kind === 'image') {
+      blocks.push(`[Imagem anexada: ${att.name}]`);
+    }
+  }
+  const base = prompt.trim() || 'Analise o conteúdo anexado acima.';
+  return blocks.length > 0 ? `${blocks.join('\n\n')}\n\n${base}` : base;
+}
+
+function extractImageAttachments(
+  attachments?: ChatAttachment[]
+): Array<{ mimeType: string; base64: string; dataUrl: string }> {
+  if (!attachments || attachments.length === 0) return [];
+  const list: Array<{ mimeType: string; base64: string; dataUrl: string }> = [];
+  for (const att of attachments) {
+    if (att.kind !== 'image' || !att.dataUrl) continue;
+    const match = att.dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+    if (match) {
+      list.push({ mimeType: match[1], base64: match[2], dataUrl: att.dataUrl });
+    }
+  }
+  return list;
+}
+
+function buildOpenAiUserContent(
+  prompt: string,
+  attachments?: ChatAttachment[]
+): string | Array<Record<string, unknown>> {
+  const fullText = buildTextWithAttachments(prompt, attachments);
+  const images = extractImageAttachments(attachments);
+  if (images.length === 0) return fullText;
+  return [
+    { type: 'text', text: fullText },
+    ...images.map((img) => ({ type: 'image_url', image_url: { url: img.dataUrl } })),
+  ];
 }
 
 async function runNvidiaNim(
@@ -541,10 +597,11 @@ async function runNvidiaNim(
     Authorization: `Bearer ${ai.nvidiaApiKey.trim()}`,
   };
 
+  const userContent = buildOpenAiUserContent(prompt, ctx.attachments);
   const messages: Array<Record<string, unknown>> = [
     { role: 'system', content: buildSystemPrompt(ctx) },
     ...buildRecentHistory(ctx),
-    { role: 'user', content: prompt },
+    { role: 'user', content: userContent },
   ];
 
   const tools = TOOL_DEFINITIONS.map((t) => ({
@@ -552,7 +609,7 @@ async function runNvidiaNim(
     function: { name: t.name, description: t.description, parameters: t.parameters },
   }));
 
-  // Try with native tool calling first; if the chosen NIM model rejects tools, retry cleanly as standard chat
+  // Try with native tool calling first; if the chosen NIM model rejects tools or multimodal content, retry cleanly
   let res = await desktopBridge.llmPostJson(endpoint, headers, {
     model,
     temperature: 0.3,
@@ -563,11 +620,18 @@ async function runNvidiaNim(
   });
 
   if (!res.ok && (res.status === 400 || res.status === 422)) {
+    const fallbackMessages =
+      typeof userContent === 'string'
+        ? messages
+        : [
+            ...messages.slice(0, -1),
+            { role: 'user', content: buildTextWithAttachments(prompt, ctx.attachments) },
+          ];
     res = await desktopBridge.llmPostJson(endpoint, headers, {
       model,
       temperature: 0.3,
       max_tokens: 1024,
-      messages,
+      messages: fallbackMessages,
     });
   }
 
@@ -651,7 +715,7 @@ async function runOpenAiCompatible(
   const messages: Array<Record<string, unknown>> = [
     { role: 'system', content: buildSystemPrompt(ctx) },
     ...buildRecentHistory(ctx),
-    { role: 'user', content: prompt },
+    { role: 'user', content: buildOpenAiUserContent(prompt, ctx.attachments) },
   ];
 
   const tools = TOOL_DEFINITIONS.map((t) => ({
@@ -765,10 +829,19 @@ async function runOllama(
   const endpoint = `${ai.ollamaUrl.replace(/\/$/, '')}/api/chat`;
   const model = ai.ollamaModel || 'llama3.2';
 
+  const ollamaImages = extractImageAttachments(ctx.attachments).map((img) => img.base64);
+  const ollamaUserMsg: Record<string, unknown> = {
+    role: 'user',
+    content: buildTextWithAttachments(prompt, ctx.attachments),
+  };
+  if (ollamaImages.length > 0) {
+    ollamaUserMsg.images = ollamaImages;
+  }
+
   const messages: Array<Record<string, unknown>> = [
     { role: 'system', content: buildSystemPrompt(ctx) },
     ...buildRecentHistory(ctx),
-    { role: 'user', content: prompt },
+    ollamaUserMsg,
   ];
 
   const tools = TOOL_DEFINITIONS.map((t) => ({
@@ -866,12 +939,20 @@ async function runGemini(
   const model = ai.geminiModel || 'gemini-2.5-flash';
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(ai.geminiApiKey.trim())}`;
 
+  const geminiImages = extractImageAttachments(ctx.attachments);
+  const geminiUserParts: Array<Record<string, unknown>> = [
+    { text: buildTextWithAttachments(prompt, ctx.attachments) },
+    ...geminiImages.map((img) => ({
+      inlineData: { mimeType: img.mimeType, data: img.base64 },
+    })),
+  ];
+
   const contents: Array<Record<string, unknown>> = [
     ...buildRecentHistory(ctx).map((m) => ({
       role: m.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: m.content }],
     })),
-    { role: 'user', parts: [{ text: prompt }] },
+    { role: 'user', parts: geminiUserParts },
   ];
 
   const tools = [
@@ -1146,6 +1227,70 @@ export async function runAgentCommand(rawInput: string, ctx: AgentContext): Prom
       reply: `Dólar R$ ${q.usdBrl.toFixed(2)} · Euro R$ ${q.eurBrl.toFixed(2)} · Bitcoin R$ ${Math.round(q.btcBrl).toLocaleString('pt-BR')}.`,
       actionTag: 'Mercado',
       mood: 'cool',
+    };
+  }
+
+  // 0e2. Email inbox check ("tenho e-mail novo?", "ler e-mails", "caixa de entrada")
+  if (/(tenho\s+e-?mail|e-?mails?\s+novos?|meus\s+e-?mails?|caixa\s+de\s+entrada|ler\s+e-?mail)/i.test(lower)) {
+    const imap = ctx.settings.imap;
+    if (!imap?.user?.trim() || !imap?.password?.trim()) {
+      return {
+        reply: 'Configure seu e-mail IMAP (Gmail, Outlook, Yahoo ou iCloud) em Ajustes → Integrações.',
+        actionTag: 'E-mail',
+        mood: 'surprised',
+        effects: { openSettings: true },
+      };
+    }
+    const res = await desktopBridge.fetchEmails({ ...imap, limit: 5 });
+    if (!res.ok) {
+      return { reply: `Não consegui ler seus e-mails: ${res.message}`, actionTag: 'E-mail', mood: 'alert' };
+    }
+    if (res.emails.length === 0) {
+      return { reply: 'Sua caixa de entrada está vazia.', actionTag: 'E-mail', mood: 'done' };
+    }
+    const summary = res.emails
+      .slice(0, 4)
+      .map((m) => `• ${m.unread ? '[Novo] ' : ''}${m.from}: ${m.subject}`)
+      .join('\n');
+    return {
+      reply: `${res.unreadCount ?? 0} não lido(s). Últimos e-mails:\n${summary}`,
+      actionTag: 'E-mail',
+      mood: 'happy',
+      effects: { openTab: 'workspace' },
+    };
+  }
+
+  // 0e3. Calendar / Next meeting ("próxima reunião", "minha agenda", "meus compromissos")
+  if (/(pr[oó]xima\s+reuni[aã]o|tenho\s+reuni[aã]o|compromissos?\s+de\s+hoje|calend[aá]rio)/i.test(lower)) {
+    const icsUrl = ctx.settings.calendarIcsUrl?.trim();
+    if (!icsUrl) {
+      return {
+        reply: 'Adicione o link .ics do seu Google Calendar ou Outlook em Ajustes → Integrações.',
+        actionTag: 'Agenda',
+        mood: 'surprised',
+        effects: { openSettings: true },
+      };
+    }
+    const res = await desktopBridge.fetchCalendar(icsUrl);
+    if (!res.ok) {
+      return { reply: `Erro ao consultar calendário: ${res.message}`, actionTag: 'Agenda', mood: 'alert' };
+    }
+    if (res.events.length === 0) {
+      return { reply: 'Nenhum compromisso agendado para os próximos 7 dias.', actionTag: 'Agenda', mood: 'done' };
+    }
+    const lines = res.events.slice(0, 4).map((ev) => {
+      const dt = new Date(ev.startAt).toLocaleString('pt-BR', {
+        weekday: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      return `• ${dt} — ${ev.title}${ev.meetingUrl ? ' (link pronto)' : ''}`;
+    });
+    return {
+      reply: `Próximos compromissos:\n${lines.join('\n')}`,
+      actionTag: 'Agenda',
+      mood: 'happy',
+      effects: { openTab: 'workspace' },
     };
   }
 
@@ -1470,6 +1615,12 @@ export async function runAgentCommand(rawInput: string, ctx: AgentContext): Prom
   }
 
   // 16. Crisp offline fallback
+  if (ctx.attachments && ctx.attachments.length > 0) {
+    return {
+      reply: `Recebi ${ctx.attachments.length} ${ctx.attachments.length === 1 ? 'anexo' : 'anexos'} (${ctx.attachments.map((a) => a.name).join(', ')}). Conecte um provedor de IA em Ajustes para analisar arquivos e imagens.`,
+      actionTag: 'Anexo',
+    };
+  }
   return {
     reply:
       'Comando não reconhecido no modo offline. Use "bom dia", "Spotify em 40%", "modo game", "pomodoro" ou conecte uma IA em Ajustes.',

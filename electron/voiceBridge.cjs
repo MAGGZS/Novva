@@ -10,7 +10,23 @@ let workerError = null;
 let startingPromise = null;
 let buffer = '';
 let reqSeq = 0;
+let idleTimer = null;
 const pending = new Map();
+
+function bumpIdleTimer() {
+  if (idleTimer) clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    if (worker && !worker.killed && pending.size === 0) {
+      try {
+        worker.kill();
+      } catch {
+        // ignore
+      }
+      worker = null;
+      workerReady = false;
+    }
+  }, 10 * 60 * 1000);
+}
 
 function getWorkerScriptPath() {
   const unpacked = path.join(process.resourcesPath || '', 'app.asar.unpacked', 'electron', 'sttWorker.py');
@@ -152,6 +168,7 @@ async function transcribeWavBuffer(arrayBuffer, opts = {}) {
 
     // 1. Local faster-whisper persistent worker (offline, PT-BR, zero network errors)
     const boot = await ensureWorker();
+    bumpIdleTimer();
     if (boot.ready && worker && worker.stdin && !worker.killed) {
       const id = `stt-${++reqSeq}`;
       const result = await new Promise((resolve) => {
@@ -238,6 +255,8 @@ function warmUp() {
 }
 
 function dispose() {
+  if (idleTimer) clearTimeout(idleTimer);
+  idleTimer = null;
   rejectAllPending('Encerrando Novva.');
   if (worker && !worker.killed) {
     try {

@@ -54,13 +54,31 @@ export interface MascotConfig {
   scale: number; // 0.85 to 1.25
 }
 
+export type PillWidgetId =
+  | 'mascot'
+  | 'brand'
+  | 'media'
+  | 'mediaControls'
+  | 'cpu'
+  | 'ram'
+  | 'gpu'
+  | 'tasks'
+  | 'weather'
+  | 'usd'
+  | 'date'
+  | 'clock'
+  | 'mic';
+
+export type PillMediaStyle = 'cover-only' | 'compact' | 'full';
+export type PillDividerStyle = 'none' | 'dot' | 'line';
+
 export interface BarCustomization {
   layout: BarLayoutMode;
   shape: BarShape;
   position: BarPosition;
   surface: SurfaceTheme;
   customAccentHex: string;
-  collapsedWidth: number; // 200..460
+  collapsedWidth: number; // 200..640
   expandedWidth: number; // 660..980
   collapsedHeight: number; // 34..50
   borderRadius: number; // 10..28
@@ -73,6 +91,13 @@ export interface BarCustomization {
   showClock: boolean;
   showWeather: boolean;
   showMic: boolean;
+  pillWidgets: PillWidgetId[];
+  pillMediaStyle: PillMediaStyle;
+  pillClockSeconds: boolean;
+  pillGlowIntensity: number; // 0..100
+  pillCustomText: string;
+  pillDivider: PillDividerStyle;
+  pillAutoWidth: boolean;
 }
 
 export type AiProviderType = 'local-rules' | 'ollama' | 'nvidia' | 'openai' | 'gemini';
@@ -100,6 +125,81 @@ export interface AudioSession {
   name: string;
   volume: number;
   muted: boolean;
+}
+
+export interface NowPlayingSnapshot {
+  source: 'spotify' | 'other';
+  appName: string;
+  title: string;
+  artist: string;
+  album: string;
+  isPlaying: boolean;
+  positionSec?: number;
+  durationSec?: number;
+  coverDataUrl: string | null;
+  updatedAt: number;
+}
+
+export interface ClipboardEntry {
+  id: string;
+  text: string;
+  kind: 'text' | 'url' | 'color' | 'code';
+  pinned?: boolean;
+  createdAt: number;
+}
+
+export interface TrayFileItem {
+  id: string;
+  name: string;
+  path?: string;
+  mimeType: string;
+  sizeBytes: number;
+  dataUrl?: string;
+  textContent?: string;
+  addedAt: number;
+}
+
+export interface CalendarEventItem {
+  id: string;
+  title: string;
+  startAt: number;
+  endAt: number;
+  location?: string;
+  meetingUrl?: string;
+}
+
+export interface EmailSummaryItem {
+  id: string;
+  from: string;
+  subject: string;
+  date: string;
+  unread: boolean;
+}
+
+export interface QuickContextPayload {
+  selectedText: string;
+  screenshotDataUrl: string | null;
+  capturedAt: number;
+}
+
+export interface PiperStatus {
+  available: boolean;
+  binaryPath: string | null;
+  models: Array<{ name: string; path: string }>;
+}
+
+export interface CliRunStatus {
+  running: boolean;
+  cli: CodingCliId;
+  prompt: string;
+  startedAt: number;
+}
+
+export interface ImapConfig {
+  host: string;
+  port: number;
+  user: string;
+  password: string;
 }
 
 export interface CaptureSource {
@@ -252,6 +352,16 @@ export interface WhatsAppDraft {
   sent?: boolean;
 }
 
+export interface ChatAttachment {
+  id: string;
+  kind: 'image' | 'file' | 'quote';
+  name: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  dataUrl?: string;
+  textContent?: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -260,6 +370,7 @@ export interface ChatMessage {
   actionTag?: string;
   toolCalls?: string[];
   whatsappDraft?: WhatsAppDraft;
+  attachments?: ChatAttachment[];
 }
 
 export interface AiProviderConfig {
@@ -320,6 +431,9 @@ export interface NovvaSettings {
   voiceReply: boolean;
   voiceRate: number;
   voiceName: string;
+  piperEnabled: boolean;
+  piperModelPath: string;
+  audioDucking: boolean;
   micDeviceId: string;
   callSound: CallSoundId;
   clipboardMediaWatch: boolean;
@@ -327,10 +441,13 @@ export interface NovvaSettings {
   hoverToOpen: boolean;
   autoHideFullscreen: boolean;
   autoHideBrowser: boolean;
+  desktopWidgetsEnabled: boolean;
   gameModeActive: boolean;
   city: string;
   updateSource: string;
   todoistToken: string;
+  calendarIcsUrl: string;
+  imap: ImapConfig;
   ai: AiProviderConfig;
 }
 
@@ -349,6 +466,8 @@ export interface NovvaPersistedState {
   routines: CustomRoutine[];
   webhooks: WebhookIntegration[];
   whatsappPins: WhatsAppPinnedItem[];
+  clipboardHistory: ClipboardEntry[];
+  fileTray: TrayFileItem[];
   messages: ChatMessage[];
 }
 

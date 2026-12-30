@@ -3,12 +3,17 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFile, spawn } = require('node:child_process');
 const { app, desktopCapturer, shell, clipboard, Notification } = require('electron');
+const winWorker = require('./winWorker.cjs');
 
 let prevCpuTimes = sampleCpuTimes();
 let cachedProcesses = [];
 let lastProcessFetch = 0;
 let cachedGpu = null;
 let lastGpuFetch = 0;
+let cachedNowPlaying = null;
+let lastMediaFetch = 0;
+let mediaInFlight = null;
+let duckRestoreState = null;
 
 function runPowerShell(script, timeout = 4500) {
   return new Promise((resolve) => {
@@ -64,23 +69,15 @@ async function fetchTopProcesses() {
   lastProcessFetch = now;
   if (process.platform !== 'win32') return cachedProcesses;
 
-  const res = await runPowerShell(
-    "Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 8 Id, ProcessName, @{Name='MemMB';Expression={[math]::Round($_.WorkingSet64/1MB,1)}} | ConvertTo-Json -Compress",
-    3500
-  );
-  if (!res.ok || !res.stdout) return cachedProcesses;
-  try {
-    const parsed = JSON.parse(res.stdout);
-    const list = Array.isArray(parsed) ? parsed : [parsed];
-    cachedProcesses = list
-      .filter((item) => item && item.ProcessName)
+  const res = await winWorker.sendCommand({ cmd: 'processes' }, 3000);
+  if (res.ok && Array.isArray(res.processes)) {
+    cachedProcesses = res.processes
+      .filter((item) => item && item.name)
       .map((item) => ({
-        pid: Number(item.Id),
-        name: String(item.ProcessName),
-        memMB: Number(item.MemMB) || 0,
+        pid: Number(item.id),
+        name: String(item.name),
+        memMB: Number(item.memMB) || 0,
       }));
-  } catch {
-    // keep previous snapshot
   }
   return cachedProcesses;
 }
@@ -138,7 +135,7 @@ async function fetchGpuInfo() {
   return cachedGpu;
 }
 
-async function getTelemetry() {
+async function getTelemetry(opts = {}) {
   const cpu = getCpuPercent();
   const totalBytes = os.totalmem();
   const freeBytes = os.freemem();
@@ -151,7 +148,14 @@ async function getTelemetry() {
     Math.min(100, Math.round(100 - cpu * 0.35 - Math.max(0, ramPercent - 45) * 0.65))
   );
 
-  const [processes, gpu] = await Promise.all([fetchTopProcesses(), fetchGpuInfo()]);
+  // Light mode skips process & GPU queries when the island is collapsed (zero PowerShell/spawn cost)
+  let processes = cachedProcesses;
+  let gpu = cachedGpu;
+  if (!opts.light) {
+    [processes, gpu] = await Promise.all([fetchTopProcesses(), fetchGpuInfo()]);
+  } else if (opts.includeGpu) {
+    gpu = await fetchGpuInfo();
+  }
 
   return {
     cpu,
@@ -163,7 +167,7 @@ async function getTelemetry() {
     hostname: os.hostname(),
     cpuModel: os.cpus()[0]?.model?.trim() || 'CPU',
     platform: process.platform,
-    gpu,
+    gpu: gpu || undefined,
     processes,
   };
 }
@@ -659,44 +663,20 @@ async function sendHotkey(combo) {
   };
 }
 
-// Check if another foreground app is fullscreen or a web browser (to avoid covering browser tabs)
+// Check if another foreground app is fullscreen or a web browser via persistent worker (zero spawn overhead)
 async function shouldAutoHideWindow(ownPid, opts = {}) {
   if (process.platform !== 'win32') return false;
-  const checkFullscreen = opts.hideFullscreen ? '1' : '0';
-  const checkBrowser = opts.hideBrowser ? '1' : '0';
-  if (checkFullscreen === '0' && checkBrowser === '0') return false;
-
-  const ps = `
-Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
-public static class NovvaWin {
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
-  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
-  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int nIndex);
-}
-"@
-$h = [NovvaWin]::GetForegroundWindow()
-if ($h -eq [IntPtr]::Zero) { "0"; exit }
-[uint32]$pid = 0
-[NovvaWin]::GetWindowThreadProcessId($h, [ref]$pid) | Out-Null
-if ($pid -eq ${Number(ownPid) || 0}) { "0"; exit }
-$proc = ((Get-Process -Id $pid -ErrorAction SilentlyContinue).ProcessName + "").ToLower()
-if ($proc -in @('', 'explorer', 'searchhost', 'shellexperiencehost', 'startmenuexperiencehost')) { "0"; exit }
-if (${checkBrowser} -eq 1 -and $proc -in @('chrome', 'msedge', 'firefox', 'brave', 'opera', 'vivaldi', 'arc', 'zen', 'chromium', 'thorium', 'waterfox', 'librewolf', 'floorp')) { "1"; exit }
-if (${checkFullscreen} -eq 1) {
-  $r = New-Object RECT
-  [NovvaWin]::GetWindowRect($h, [ref]$r) | Out-Null
-  $sw = [NovvaWin]::GetSystemMetrics(0)
-  $sh = [NovvaWin]::GetSystemMetrics(1)
-  if (($r.Right - $r.Left) -ge $sw -and ($r.Bottom - $r.Top) -ge $sh) { "1"; exit }
-}
-"0"
-`;
-  const res = await runPowerShell(ps, 1800);
-  return res.ok && res.stdout === '1';
+  if (!opts.hideFullscreen && !opts.hideBrowser) return false;
+  const res = await winWorker.sendCommand(
+    {
+      cmd: 'autohide',
+      selfPid: Number(ownPid) || 0,
+      hideFullscreen: Boolean(opts.hideFullscreen),
+      hideBrowser: Boolean(opts.hideBrowser),
+    },
+    1800
+  );
+  return Boolean(res.ok && res.hide);
 }
 
 async function getCaptureSources() {
@@ -1165,12 +1145,234 @@ function runCodingCli({ cli, prompt, cwd }, onEvent) {
   }
 }
 
+function formatMediaAppName(appId) {
+  const raw = String(appId || '');
+  if (/spotify/i.test(raw)) return 'Spotify';
+  if (/chrome/i.test(raw)) return 'Chrome';
+  if (/msedge|edge/i.test(raw)) return 'Edge';
+  if (/brave/i.test(raw)) return 'Brave';
+  if (/firefox/i.test(raw)) return 'Firefox';
+  if (/applemusic|itunes/i.test(raw)) return 'Apple Music';
+  if (/deezer/i.test(raw)) return 'Deezer';
+  if (/tidal/i.test(raw)) return 'TIDAL';
+  if (/vlc/i.test(raw)) return 'VLC';
+  const cleaned = raw.replace(/\.exe$/i, '').split('!').pop() || raw;
+  return cleaned.slice(0, 24) || 'Mídia';
+}
+
+function getNowPlaying() {
+  if (process.platform !== 'win32') return Promise.resolve(null);
+  const now = Date.now();
+  if (mediaInFlight) return mediaInFlight;
+  if (now - lastMediaFetch < 1100 && cachedNowPlaying !== undefined) {
+    return Promise.resolve(cachedNowPlaying);
+  }
+
+  mediaInFlight = winWorker
+    .sendCommand({ cmd: 'nowplaying' }, 3500)
+    .then((res) => {
+      lastMediaFetch = Date.now();
+      mediaInFlight = null;
+      if (!res.ok) return cachedNowPlaying;
+      const parsed = res.data;
+      if (!parsed || !parsed.title) {
+        cachedNowPlaying = null;
+        return null;
+      }
+      const appId = String(parsed.appId || '');
+      let coverDataUrl = null;
+      if (parsed.sameTrack && cachedNowPlaying?.coverDataUrl) {
+        coverDataUrl = cachedNowPlaying.coverDataUrl;
+      } else if (parsed.thumbBase64) {
+        coverDataUrl = `data:${parsed.mime || 'image/png'};base64,${parsed.thumbBase64}`;
+      }
+      cachedNowPlaying = {
+        source: /spotify/i.test(appId) ? 'spotify' : 'other',
+        appName: formatMediaAppName(appId),
+        title: String(parsed.title).trim(),
+        artist: String(parsed.artist || '').trim(),
+        album: String(parsed.album || '').trim(),
+        isPlaying: Boolean(parsed.isPlaying),
+        positionSec: Number(parsed.positionSec) || 0,
+        durationSec: Number(parsed.durationSec) || 0,
+        coverDataUrl,
+        updatedAt: Date.now(),
+      };
+      return cachedNowPlaying;
+    })
+    .catch(() => {
+      mediaInFlight = null;
+      return cachedNowPlaying;
+    });
+
+  return mediaInFlight;
+}
+
+// Audio Ducking: smoothly lower Spotify/media volume while Novva listens or speaks, then restore exact level
+async function duckMediaVolume(ducking) {
+  if (process.platform !== 'win32') return { ok: true };
+  try {
+    if (ducking) {
+      if (duckRestoreState) return { ok: true };
+      const sessions = await getAudioSessions();
+      const target =
+        sessions.find((s) => /spotify/i.test(s.name) && !s.muted && s.volume > 12) ||
+        sessions.find((s) => !s.muted && s.volume > 18);
+      if (!target) return { ok: false };
+      duckRestoreState = { name: target.name, volume: target.volume };
+      const lowered = Math.max(8, Math.round(target.volume * 0.25));
+      await setAppVolume(target.name, lowered);
+      return { ok: true, duckedApp: target.name };
+    }
+
+    if (duckRestoreState) {
+      const prev = duckRestoreState;
+      duckRestoreState = null;
+      await setAppVolume(prev.name, prev.volume);
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false };
+  }
+}
+
+// Capture selected text (safely preserving clipboard) + active screen snapshot for Alt+A Quick AI Context
+async function captureActiveContext() {
+  const prevClip = clipboard.readText() || '';
+  let selectedText = '';
+  if (process.platform === 'win32') {
+    const marker = `__NOVVA_CTX_${Date.now()}__`;
+    clipboard.writeText(marker);
+    await sendHotkey('Ctrl+C');
+    await new Promise((r) => setTimeout(r, 150));
+    const copied = clipboard.readText() || '';
+    if (copied && copied !== marker) {
+      selectedText = copied.trim().slice(0, 6000);
+    }
+    clipboard.writeText(prevClip);
+  }
+
+  let screenshotDataUrl = null;
+  try {
+    const sources = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: { width: 1280, height: 720 },
+    });
+    if (sources[0]?.thumbnail) {
+      screenshotDataUrl = sources[0].thumbnail.toDataURL();
+    }
+  } catch {
+    screenshotDataUrl = null;
+  }
+
+  return {
+    selectedText,
+    screenshotDataUrl,
+    capturedAt: Date.now(),
+  };
+}
+
+// Parse .ics calendar feed (Google Calendar / Outlook iCal secret URL) into upcoming events + meeting links
+function parseIcsDate(raw) {
+  const clean = String(raw || '').trim();
+  const m = clean.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?/);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]) - 1;
+  const d = Number(m[3]);
+  const h = Number(m[4] || 0);
+  const mi = Number(m[5] || 0);
+  const s = Number(m[6] || 0);
+  if (m[7] === 'Z') return Date.UTC(y, mo, d, h, mi, s);
+  return new Date(y, mo, d, h, mi, s).getTime();
+}
+
+async function fetchCalendarIcs(url) {
+  const cleanUrl = String(url || '').trim();
+  if (!/^https?:\/\//i.test(cleanUrl)) {
+    return { ok: false, events: [], message: 'Informe uma URL .ics válida (https://...).' };
+  }
+  try {
+    const res = await fetch(cleanUrl, { headers: { 'User-Agent': 'Novva-Calendar/1.0' } });
+    if (!res.ok) {
+      return { ok: false, events: [], message: `Calendário respondeu HTTP ${res.status}.` };
+    }
+    const raw = (await res.text()).replace(/\r?\n[ \t]/g, '');
+    const blocks = raw.split('BEGIN:VEVENT').slice(1);
+    const now = Date.now();
+    const horizon = now + 7 * 24 * 60 * 60 * 1000;
+    const events = [];
+
+    for (const block of blocks) {
+      const endIdx = block.indexOf('END:VEVENT');
+      const body = endIdx >= 0 ? block.slice(0, endIdx) : block;
+      const getField = (key) => {
+        const re = new RegExp(`^${key}(?:;[^:]*)?:(.*)$`, 'im');
+        const match = body.match(re);
+        return match ? match[1].replace(/\\n/g, ' ').replace(/\\,/g, ',').trim() : '';
+      };
+      const startMs = parseIcsDate(getField('DTSTART'));
+      if (!startMs) continue;
+      const endMs = parseIcsDate(getField('DTEND')) || startMs + 30 * 60 * 1000;
+      if (endMs < now - 10 * 60 * 1000 || startMs > horizon) continue;
+
+      const title = getField('SUMMARY') || 'Compromisso';
+      const location = getField('LOCATION');
+      const desc = getField('DESCRIPTION');
+      const combined = `${location} ${desc}`;
+      const urlMatch = combined.match(
+        /https?:\/\/(?:meet\.google\.com\/[^\s"'<>]+|[\w.-]*zoom\.us\/j\/[^\s"'<>]+|teams\.microsoft\.com\/l\/meetup-join\/[^\s"'<>]+)/i
+      );
+
+      events.push({
+        id: `ev-${startMs}-${events.length}`,
+        title,
+        startAt: startMs,
+        endAt: endMs,
+        location: location || undefined,
+        meetingUrl: urlMatch ? urlMatch[0] : undefined,
+      });
+    }
+
+    events.sort((a, b) => a.startAt - b.startAt);
+    return {
+      ok: true,
+      events: events.slice(0, 12),
+      message: `${events.length} compromisso(s) nos próximos 7 dias.`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      events: [],
+      message: err instanceof Error ? err.message : 'Falha ao carregar calendário.',
+    };
+  }
+}
+
+async function openFilePath(filePath) {
+  if (!filePath || !fs.existsSync(filePath)) {
+    return { ok: false, message: 'Arquivo não encontrado no disco.' };
+  }
+  const err = await shell.openPath(filePath);
+  return { ok: !err, message: err || 'Arquivo aberto.' };
+}
+
+function dispose() {
+  winWorker.dispose();
+}
+
 module.exports = {
   getTelemetry,
   killProcess,
   scanAndCleanTemp,
   openTarget,
   mediaControl,
+  getNowPlaying,
+  duckMediaVolume,
+  captureActiveContext,
+  fetchCalendarIcs,
+  openFilePath,
+  dispose,
   getAudioSessions,
   setAppVolume,
   getPowerPlan,

@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
-import { PDFDocument } from 'pdf-lib';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeftRight,
@@ -11,6 +10,7 @@ import {
   Folder,
   FolderKanban,
   Gamepad2,
+  Headphones,
   Image as ImageIcon,
   Languages,
   Link2,
@@ -18,6 +18,7 @@ import {
   MicOff,
   Play,
   RotateCcw,
+  Sparkles,
   Square,
   Terminal,
   Trash2,
@@ -27,6 +28,7 @@ import { cn } from '@/lib/cn';
 import type { AccentTokens } from '@/lib/accent';
 import type {
   CaptureSource,
+  CliRunStatus,
   CodingCliId,
   CodingCliStatus,
   DesktopOrganizePreview,
@@ -35,6 +37,7 @@ import { ConfirmDialog, PrecisionSlider, SectionLabel } from '@/components/ui/Pr
 import { MiniGames } from '@/components/MiniGames';
 import { desktopBridge, isDesktopRuntime } from '@/lib/desktopBridge';
 import { translateText } from '@/lib/agentEngine';
+import { startVoiceCapture } from '@/lib/voice';
 
 interface StudioViewProps {
   accent: AccentTokens;
@@ -54,14 +57,26 @@ interface StudioViewProps {
     hideBar: boolean;
   }) => void;
   onStopRecording: () => void;
+  onCliStatusChange?: (status: CliRunStatus | null) => void;
+  onAskAiFromMeeting?: (prompt: string) => void;
   onStatusFeedback: (msg: string) => void;
 }
 
-type StudioTool = 'translate' | 'record' | 'download' | 'cli' | 'image' | 'pdf' | 'desktop' | 'games';
+type StudioTool =
+  | 'translate'
+  | 'cli'
+  | 'meeting'
+  | 'record'
+  | 'download'
+  | 'image'
+  | 'pdf'
+  | 'desktop'
+  | 'games';
 
 const TOOL_RAIL: Array<{ id: StudioTool; label: string; icon: typeof Languages }> = [
   { id: 'translate', label: 'Tradutor', icon: Languages },
   { id: 'cli', label: 'Agentes CLI', icon: Terminal },
+  { id: 'meeting', label: 'Reunião IA', icon: Headphones },
   { id: 'record', label: 'Gravar tela', icon: Video },
   { id: 'download', label: 'Baixar mídia', icon: Link2 },
   { id: 'image', label: 'Imagens', icon: ImageIcon },
@@ -89,6 +104,8 @@ export function StudioView({
   onReflexBest,
   onStartRecording,
   onStopRecording,
+  onCliStatusChange,
+  onAskAiFromMeeting,
   onStatusFeedback,
 }: StudioViewProps) {
   const isDesktop = isDesktopRuntime();
@@ -142,6 +159,42 @@ export function StudioView({
   const [cliRunning, setCliRunning] = useState(false);
   const [cliOutput, setCliOutput] = useState('');
 
+  // Silent Meeting Copilot (live local transcription + AI suggestions, zero bots)
+  const [meetingActive, setMeetingActive] = useState(false);
+  const [meetingNotes, setMeetingNotes] = useState<Array<{ time: string; text: string }>>([]);
+  const stopMeetingRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      stopMeetingRef.current?.();
+      stopMeetingRef.current = null;
+    };
+  }, []);
+
+  const toggleMeetingCapture = () => {
+    if (meetingActive) {
+      stopMeetingRef.current?.();
+      stopMeetingRef.current = null;
+      setMeetingActive(false);
+      onStatusFeedback('Escuta de reunião pausada.');
+      return;
+    }
+    setMeetingActive(true);
+    onStatusFeedback('Copiloto de reunião escutando localmente (sem bot na call).');
+    stopMeetingRef.current = startVoiceCapture({
+      continuous: true,
+      onFinal: (text) => {
+        const clean = text.trim();
+        if (!clean) return;
+        const time = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+        setMeetingNotes((prev) => [...prev.slice(-30), { time, text: clean }]);
+      },
+      onError: () => {
+        // stay resilient in continuous mode
+      },
+    });
+  };
+
   useEffect(() => {
     void desktopBridge.detectCodingClis().then((list) => {
       setCliList(list);
@@ -153,19 +206,22 @@ export function StudioView({
         setCliOutput((prev) => (prev + ev.text).slice(-12000));
       } else if (ev.type === 'error') {
         setCliRunning(false);
+        onCliStatusChange?.(null);
         setCliOutput((prev) => `${prev}\n[erro] ${ev.text}`);
       } else if (ev.type === 'done') {
         setCliRunning(false);
+        onCliStatusChange?.(null);
         onStatusFeedback(`${ev.cli.toUpperCase()} concluiu (código ${ev.code ?? 0}).`);
       }
     });
-  }, [onStatusFeedback]);
+  }, [onCliStatusChange, onStatusFeedback]);
 
   const runCliCommand = useCallback(
     async (cli: CodingCliId, promptText: string) => {
       const clean = promptText.trim();
       if (!clean) return;
       setCliRunning(true);
+      onCliStatusChange?.({ running: true, cli, prompt: clean, startedAt: Date.now() });
       setCliOutput(`$ ${cli} "${clean}"\n`);
       const res = await desktopBridge.runCodingCli({
         cli,
@@ -174,11 +230,12 @@ export function StudioView({
       });
       if (!res.ok) {
         setCliRunning(false);
+        onCliStatusChange?.(null);
         setCliOutput((prev) => `${prev}\n${res.message}`);
         onStatusFeedback(res.message);
       }
     },
-    [cliCwd, onStatusFeedback]
+    [cliCwd, onCliStatusChange, onStatusFeedback]
   );
 
   useEffect(() => {
@@ -294,6 +351,7 @@ export function StudioView({
     if (pdfFiles.length < 2) return;
     setMergingPdf(true);
     try {
+      const { PDFDocument } = await import('pdf-lib');
       const merged = await PDFDocument.create();
       for (const file of pdfFiles) {
         const doc = await PDFDocument.load(await file.arrayBuffer());
@@ -328,9 +386,12 @@ export function StudioView({
   };
 
   return (
-    <div className="grid h-full grid-cols-1 divide-y divide-hairline sm:grid-cols-[136px_1fr] sm:divide-x sm:divide-y-0">
-      {/* Quiet left tool rail */}
-      <div className="flex flex-row gap-1 overflow-x-auto pb-2 sm:flex-col sm:overflow-y-auto sm:pb-0 sm:pr-3">
+    <div className="grid h-full min-h-0 grid-cols-1 gap-2.5 sm:grid-cols-[148px_1fr]">
+      {/* Bento left tool rail */}
+      <nav
+        aria-label="Ferramentas do Estúdio"
+        className="bento-card flex shrink-0 flex-row gap-1 overflow-x-auto rounded-2xl border border-hairline p-2 sm:flex-col sm:overflow-y-auto"
+      >
         {TOOL_RAIL.map((tool) => {
           const Icon = tool.icon;
           const active = activeTool === tool.id;
@@ -340,21 +401,24 @@ export function StudioView({
               type="button"
               onClick={() => setActiveTool(tool.id)}
               className={cn(
-                'novva-press flex shrink-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium',
+                'novva-press focus-ring flex shrink-0 items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium',
                 active
-                  ? 'border border-hairline-strong surface-raised ink-1'
-                  : 'border border-transparent ink-3 hover-ink-1'
+                  ? cn('border shadow-xs', accent.border, accent.bgSoft, accent.text)
+                  : 'border border-transparent ink-3 hover:bg-white/[0.04] hover-ink-1'
               )}
             >
-              <Icon className={cn('size-3.5 shrink-0', active && accent.text)} />
+              <Icon className={cn('size-3.5 shrink-0', active ? accent.text : 'ink-3')} />
               <span className="truncate">{tool.label}</span>
             </button>
           );
         })}
-      </div>
+      </nav>
 
-      {/* Focused single-tool stage */}
-      <div className="flex min-h-0 flex-col pt-3 sm:pl-5 sm:pt-0">
+      {/* Focused single-tool Bento stage */}
+      <section
+        aria-label="Área da ferramenta"
+        className="bento-card flex min-h-0 flex-col rounded-2xl border border-hairline p-3.5"
+      >
         {activeTool === 'translate' && (
           <div className="flex h-full flex-col justify-between gap-2.5">
             <div className="flex items-center justify-between">
@@ -413,8 +477,8 @@ export function StudioView({
               )}
             </div>
 
-            <div className="min-h-16 flex-1 overflow-y-auto rounded-xl border border-hairline surface-panel p-3 text-xs ink-1 text-pretty">
-              {translated || <span className="ink-4">Resultado da tradução.</span>}
+            <div className="min-h-16 flex-1 overflow-y-auto rounded-xl border border-hairline surface-inset p-3 text-xs ink-1 text-pretty">
+              {translated || <span className="ink-4">Resultado da tradução aparecerá aqui.</span>}
             </div>
           </div>
         )}
@@ -753,16 +817,20 @@ export function StudioView({
               </label>
             </div>
 
-            <div className="flex-1 divide-y divide-hairline overflow-y-auto pr-0.5">
+            <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
               {pdfFiles.length === 0 ? (
-                <p className="py-8 text-xs ink-3">
-                  Adicione dois ou mais PDFs para gerar um arquivo único localmente.
-                </p>
+                <div className="flex h-full min-h-[110px] flex-col items-center justify-center rounded-xl border border-dashed border-hairline bg-white/[0.015] px-4 py-5 text-center">
+                  <FilePlus2 className="size-5 ink-4" />
+                  <p className="mt-1.5 text-xs font-medium ink-2">Nenhum PDF selecionado</p>
+                  <p className="mt-0.5 text-[11px] ink-4">
+                    Adicione dois ou mais arquivos para gerar um PDF único localmente.
+                  </p>
+                </div>
               ) : (
                 pdfFiles.map((file, idx) => (
                   <div
                     key={`${file.name}-${idx}`}
-                    className="flex items-center justify-between gap-2 py-2 text-xs"
+                    className="flex items-center justify-between gap-2 rounded-xl border border-hairline surface-inset px-2.5 py-2 text-xs"
                   >
                     <span className="truncate ink-1">
                       <span className="mr-2 font-mono ink-4 tabular-nums">{idx + 1}.</span>
@@ -837,9 +905,13 @@ export function StudioView({
 
               <div className="mt-3 max-h-36 space-y-1.5 overflow-y-auto pr-1">
                 {!desktopPreview || desktopPreview.totalFiles === 0 ? (
-                  <p className="py-4 text-xs ink-4">
-                    Nenhum arquivo solto na Área de Trabalho no momento.
-                  </p>
+                  <div className="flex min-h-[96px] flex-col items-center justify-center rounded-xl border border-dashed border-hairline bg-white/[0.015] px-4 py-4 text-center">
+                    <FolderKanban className="size-4 ink-4" />
+                    <p className="mt-1.5 text-xs font-medium ink-2">Área de Trabalho limpa</p>
+                    <p className="mt-0.5 text-[11px] ink-4">
+                      Nenhum arquivo solto encontrado no momento.
+                    </p>
+                  </div>
                 ) : (
                   Object.entries(desktopPreview.groups).map(([cat, files]) => (
                     <div
@@ -955,6 +1027,7 @@ export function StudioView({
                   onClick={() => {
                     void desktopBridge.cancelCodingCli();
                     setCliRunning(false);
+                    onCliStatusChange?.(null);
                   }}
                   className="novva-press inline-flex items-center gap-1 rounded-lg bg-rose-500/20 px-3 py-1.5 text-xs font-medium text-rose-300"
                 >
@@ -1001,6 +1074,94 @@ export function StudioView({
           </div>
         )}
 
+        {activeTool === 'meeting' && (
+          <div className="flex h-full min-h-0 flex-col gap-2.5">
+            <div className="flex shrink-0 items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <SectionLabel>Copiloto silencioso de reunião</SectionLabel>
+                {meetingActive && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-300">
+                    <span className="size-1.5 animate-pulse rounded-full bg-rose-400" />
+                    Ouvindo
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                {meetingNotes.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setMeetingNotes([])}
+                    className="novva-press rounded-lg border border-hairline surface-inset px-2 py-1 text-[10px] ink-3 hover-ink-1"
+                  >
+                    Limpar
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={toggleMeetingCapture}
+                  className={cn(
+                    'novva-press inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold',
+                    meetingActive ? 'bg-rose-500 text-white hover:bg-rose-400' : accent.bgSolid
+                  )}
+                >
+                  {meetingActive ? <Square className="size-3 fill-current" /> : <Headphones className="size-3.5" />}
+                  {meetingActive ? 'Pausar escuta' : 'Iniciar escuta'}
+                </button>
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto rounded-xl border border-hairline surface-inset p-2.5 text-xs">
+              {meetingNotes.length === 0 ? (
+                <div className="flex h-full min-h-[110px] flex-col items-center justify-center text-center">
+                  <Headphones className="size-5 ink-4" />
+                  <p className="mt-1.5 text-xs font-medium ink-2">100% invisível — nenhum bot entra na call</p>
+                  <p className="mt-0.5 max-w-xs text-[11px] ink-4 text-pretty">
+                    Transcreve a reunião localmente com Whisper para gerar sugestões de resposta, resumo e lista de ações em 1 clique.
+                  </p>
+                </div>
+              ) : (
+                meetingNotes.map((n, idx) => (
+                  <div key={`${n.time}-${idx}`} className="flex items-start gap-2">
+                    <span className="shrink-0 font-mono text-[10px] ink-4 tabular-nums">{n.time}</span>
+                    <p className="text-xs leading-relaxed ink-1 text-pretty">{n.text}</p>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              {[
+                {
+                  label: 'Sugerir resposta agora',
+                  prompt: 'Com base neste trecho recente da reunião, sugira 2 respostas curtas, inteligentes e diretas que eu posso falar agora:',
+                },
+                {
+                  label: 'Resumir pontos',
+                  prompt: 'Resuma os principais pontos discutidos até agora nesta reunião em tópicos curtos:',
+                },
+                {
+                  label: 'Gerar ata e ações',
+                  prompt: 'Gere uma ata objetiva e a lista de próximos passos/tarefas desta reunião:',
+                },
+              ].map((btn) => (
+                <button
+                  key={btn.label}
+                  type="button"
+                  disabled={meetingNotes.length === 0}
+                  onClick={() => {
+                    const transcript = meetingNotes.map((m) => `[${m.time}] ${m.text}`).join('\n');
+                    onAskAiFromMeeting?.(`${btn.prompt}\n\n${transcript}`);
+                  }}
+                  className="novva-press inline-flex items-center gap-1 rounded-xl border border-hairline surface-inset px-2.5 py-1.5 text-[11px] font-medium ink-2 hover:border-hairline-strong hover-ink-1 disabled:opacity-40"
+                >
+                  <Sparkles className={cn('size-3', accent.text)} />
+                  {btn.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {activeTool === 'games' && (
           <MiniGames
             accent={accent}
@@ -1010,7 +1171,7 @@ export function StudioView({
             onReflexBest={onReflexBest}
           />
         )}
-      </div>
+      </section>
 
       <ConfirmDialog
         open={confirmOrganize}
